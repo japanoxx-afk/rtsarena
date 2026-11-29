@@ -742,10 +742,8 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             return self.json({"ok": False, "message": "크기가 올바르지 않습니다"}, 413)
         data = self.rfile.read(n)
-        if self.cfg.upload_token:
-            got = self.headers.get("X-Arena-Token", "")
-            if not hmac.compare_digest(got.encode(), self.cfg.upload_token.encode()):
-                return self.json({"ok": False, "message": "업로드 토큰이 맞지 않습니다"}, 401)
+        # 토큰은 요구하지 않는다: 저장하지 않는 익명 숫자뿐이고, 한 IP 당 20명까지만 센다 (Presence).
+        # 토큰 없이 빌드된 통합런처도 접속자를 보이게 하기 위함.
         try:
             body = json.loads(data.decode("utf-8"))
             if not isinstance(body, dict):

@@ -104,9 +104,9 @@ class OnlineApiTests(unittest.TestCase):
         self.assertNotIn("error", data["servers"]["rakmu"])            # 내부 주소·오류는 내보내지 않음
         with urllib.request.urlopen(self.url + "/api/online", timeout=5) as r:
             self.assertEqual(json.loads(r.read())["launcher"]["online"], 1)
-        self.assertEqual(self.post({"id": ID2}, token="wrong")[0], 401)
+        self.assertEqual(self.post({"id": ID2}, token="")[1]["launcher"]["online"], 2)     # 토큰 없어도 됨
         self.assertEqual(self.post({"id": "zz"})[0], 422)
-        self.assertEqual(self.post({"id": ID1, "leave": True})[1]["launcher"]["online"], 0)
+        self.assertEqual(self.post({"id": ID1, "leave": True})[1]["launcher"]["online"], 1)
 
 
 if __name__ == "__main__":
