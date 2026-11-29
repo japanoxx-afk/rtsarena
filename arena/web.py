@@ -20,7 +20,7 @@ from .db import Database
 from .games import rakmu, wanggun
 from .launcher_info import LauncherInfo
 from .rakmu_server import RakmuServerSource
-from .reports import MAX_REPORT_BYTES, ReportError, ReportStore
+from .reports import MAX_REPORT_BYTES, ReportError, ReportStore, attachment, compare_rkr, first_rkr, match_key
 from .store import Store
 
 log = logging.getLogger("arena.web")
@@ -707,11 +707,35 @@ class Handler(BaseHTTPRequestHandler):
         rec = self.reports.load(rid[:-5] if raw else rid)
         if not rec:
             return self.not_found()
+        if len(rest) == 3 and rest[1] == "file" and rest[2].isdigit():      # 첨부 받기
+            got = attachment(rec.get("report", {}), int(rest[2]))
+            if not got:
+                return self.not_found()
+            name, body = got
+            disp = (f'attachment; filename="report-{rec["id"]}-{rest[2]}"; '
+                    f"filename*=UTF-8''{urllib.parse.quote(name)}")
+            return self._send(200, body, "application/octet-stream", {"Content-Disposition": disp})
+        if len(rest) > 1:
+            return self.not_found()
         if raw:
             body = json.dumps(rec, ensure_ascii=False, indent=2).encode("utf-8")
             return self._send(200, body, "application/json; charset=utf-8",
                               {"Content-Disposition": f'attachment; filename="report-{rec["id"]}.json"'})
-        return self.html(page_report(self.cfg, rec))
+        r = rec.get("report", {})
+        peers = self.reports.same_match(rec["id"], match_key(r))
+        compare = None
+        mine = first_rkr(r)
+        if mine and peers:
+            for p in peers:
+                other = self.reports.load(p["id"])
+                theirs = first_rkr(other.get("report", {})) if other else None
+                if theirs:
+                    try:
+                        compare = (p["id"], compare_rkr(mine, theirs))
+                    except Exception as exc:  # noqa: BLE001 — 깨진 리플레이: 비교만 생략
+                        compare = (p["id"], {"error": str(exc)})
+                    break
+        return self.html(page_report(self.cfg, rec, peers, compare))
 
     def _post_report(self, n: int):
         if n <= 0 or n > MAX_REPORT_BYTES:
@@ -820,19 +844,57 @@ pre.rpt{{white-space:pre-wrap;word-break:break-all;background:rgba(0,0,0,.25);pa
 def page_reports(cfg, rows: list[dict]) -> str:
     if not rows:
         return _admin_page(cfg, "에러리포트", '<h1>에러리포트</h1><div class="empty">아직 받은 리포트가 없습니다.</div>')
+    counts: dict = {}
+    for r in rows:
+        if r.get("match"):
+            counts[r["match"]] = counts.get(r["match"], 0) + 1
     trs = "".join(
         f'<tr><td><a href="/admin/reports/{e(r["id"])}">{e(r["id"])}</a></td><td>{e(r["received"])}</td>'
-        f'<td>{e(r["game"])}</td><td>{e(r["app_version"])}</td><td>{e(r["kind"])}</td>'
-        f'<td>{e(r["title"])}</td><td>{e(r["description"])}</td><td>{e(r["ip"])}</td></tr>' for r in rows)
+        f'<td>{e(r["game"])}</td><td>{e(r["app_version"])}</td><td>{e(KINDS.get(r["kind"], r["kind"]))}</td>'
+        f'<td>{e(r["title"])}</td><td>{e(r["description"])}</td>'
+        f'<td>{"📎" + str(r["files"]) if r.get("files") else ""}'
+        f'{" · 같은 경기 " + str(counts[r["match"]]) + "건" if counts.get(r.get("match"), 0) > 1 else ""}</td>'
+        f'<td>{e(r["ip"])}</td></tr>' for r in rows)
     return _admin_page(cfg, "에러리포트", f"""<h1>에러리포트 <small>최근 {len(rows)}개</small></h1>
-<table class="rep"><tr><th>번호</th><th>받은 시각</th><th>게임</th><th>런처</th><th>종류</th><th>오류</th><th>사용자 설명</th><th>IP</th></tr>{trs}</table>""")
+<table class="rep"><tr><th>번호</th><th>받은 시각</th><th>게임</th><th>런처</th><th>종류</th><th>오류</th><th>사용자 설명</th><th>첨부</th><th>IP</th></tr>{trs}</table>""")
 
 
-def page_report(cfg, rec: dict) -> str:
+KINDS = {"desync": "게임 중 튕김·무승부", "join": "방 입장 튕김", "error": "실행 오류", "manual": "직접 보냄", "other": "기타"}
+
+
+def _compare_html(compare) -> str:
+    if not compare:
+        return ""
+    peer, c = compare
+    head = f'<h2>같은 경기 리플레이 비교 (상대 리포트 <a href="/admin/reports/{e(peer)}">{e(peer)}</a>)</h2>'
+    if "error" in c:
+        return head + f'<pre class="rpt">비교 실패: {e(c["error"])}</pre>'
+    side = lambda x: (f'{e(", ".join(x["players"]))} · 기록한 사람 번호 {e(x["local"])} · 시드 {e(x["seed"])} · '
+                      f'마지막 프레임 {e(x["last_frame"])} · 검사값 {e(x["checks"])}개')
+    lines = f"<p>이 리포트: {side(c['a'])}<br>상대 리포트: {side(c['b'])}<br>겹치는 검사 프레임 {c['common']}개</p>"
+    if c["first_diff"] is None:
+        verdict = ("<p><b>검사값이 모두 같습니다</b> — 두 PC 게임 상태가 끝까지 같았습니다 "
+                   "(튕김 원인은 동기화가 아니라 연결·프로그램 쪽).</p>") if c["common"] else "<p>겹치는 검사 프레임이 없습니다.</p>"
+        return head + lines + verdict
+    rows = "".join(
+        f'<tr style="{"" if r["same"] else "color:#ff8a80"}"><td>{r["frame"]}</td><td>{e(r["clock"])}</td>'
+        f'<td>{e(r["a"])}</td><td>{e(r["b"])}</td><td>{"같음" if r["same"] else "다름: " + e(", ".join(r["fields"]))}</td></tr>'
+        for r in c["rows"])
+    return head + lines + (f'<p><b>처음 어긋난 프레임 {c["first_diff"]} (경기 시간 {e(c["first_clock"])})</b> · '
+                           f'마지막으로 같았던 프레임 {e(c["last_same"])} · 값별 처음 어긋난 프레임: '
+                           + e(", ".join(f"{k} {v}" for k, v in c.get("first_by_field", {}).items() if v is not None))
+                           + " (LCG 는 PC 마다 달라도 정상이라 판정에서 뺌)</p>"
+                           '<table class="rep"><tr><th>프레임</th><th>시간</th><th>이 리포트 [rand, LCG, 해시, 유닛 수]</th>'
+                           f'<th>상대</th><th>결과</th></tr>{rows}</table>')
+
+
+def page_report(cfg, rec: dict, peers: list | None = None, compare=None) -> str:
     r = rec.get("report", {})
+    m = r.get("match") if isinstance(r.get("match"), dict) else {}
     meta = {"번호": rec.get("id"), "받은 시각": rec.get("received"), "IP": rec.get("ip"),
             "런처": f'{r.get("app", "")} {r.get("app_version", "")}', "게임": r.get("game", ""),
-            "엔진": r.get("engine_version", ""), "종류": r.get("kind", ""), "보낸 시각(PC)": r.get("created", ""),
+            "엔진": r.get("engine_version", ""), "종류": KINDS.get(r.get("kind", ""), r.get("kind", "")),
+            "경기": m.get("label", "") + (f' (키 {m.get("key")})' if m.get("key") else ""), "보낸 시각(PC)": r.get("created", ""),
             "OS": r.get("os", ""), "exe": r.get("frozen", "")}
     kv = "".join(f"<tr><td>{e(k)}</td><td>{e(v)}</td></tr>" for k, v in meta.items())
     err = r.get("error") or {}
@@ -843,6 +905,17 @@ def page_report(cfg, rec: dict) -> str:
     sections = "".join(f'<h2>{e(s.get("name", ""))}</h2><pre class="rpt">{e(s.get("text", ""))}</pre>'
                        for s in r.get("sections", []) if isinstance(s, dict))
     desc = (r.get("description") or "").strip()
+    rid = e(rec.get("id"))
+    files = "".join(f'<li><a href="/admin/reports/{rid}/file/{n}">{e(a.get("name", ""))}</a> '
+                    f'({int(a.get("size", 0) or 0):,} 바이트, sha256 {e(str(a.get("sha256", ""))[:16])}…)</li>'
+                    for n, a in enumerate(r.get("attachments") or []) if isinstance(a, dict))
+    files_html = f"<h2>첨부</h2><ul>{files}</ul>" if files else ""
+    peer_html = ""
+    if peers:
+        peer_html = "<h2>같은 경기 다른 리포트</h2><ul>" + "".join(
+            f'<li><a href="/admin/reports/{e(p["id"])}">{e(p["id"])}</a> · {e(p["received"])} · {e(p["ip"])} · '
+            f'{e(p["description"])}</li>' for p in peers) + "</ul>"
+    sections = files_html + peer_html + _compare_html(compare) + sections
     return _admin_page(cfg, f"리포트 {rec.get('id')}", f"""<p><a href="/admin/reports">← 목록</a> ·
 <a href="/admin/reports/{e(rec.get('id'))}.json">원본 JSON 받기</a></p>
 <h1>리포트 {e(rec.get('id'))}</h1><table class="kv">{kv}</table>
