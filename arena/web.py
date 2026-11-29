@@ -742,10 +742,13 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             return self.json({"ok": False, "message": "리포트 크기가 올바르지 않습니다"}, 413)
         data = self.rfile.read(n)
-        if self.cfg.upload_token:
+        # 토큰 검사는 ARENA_REPORTS_TOKEN 을 따로 정했을 때만 한다. 리포트는 배포된 exe 누구나 보내는 것이라
+        # exe 에 넣는 토큰은 비밀이 될 수 없고, 토큰이 안 맞는 런처(빌드 때 Secret 없음)에서 리포트가 막히면
+        # 정작 문제를 알 수 없다 → IP 당 시간 한도·크기 한도·보관 한도로 보호한다 (접속자 하트비트와 같은 방식).
+        if self.cfg.reports_token:
             got = self.headers.get("X-Arena-Token", "")
-            if not hmac.compare_digest(got.encode(), self.cfg.upload_token.encode()):
-                return self.json({"ok": False, "message": "업로드 토큰이 맞지 않습니다"}, 401)
+            if not hmac.compare_digest(got.encode(), self.cfg.reports_token.encode()):
+                return self.json({"ok": False, "message": "에러리포트 토큰이 맞지 않습니다"}, 401)
         ip = self.client_ip()
         if not self.reports.allow(ip):
             return self.json({"ok": False, "message": "잠시 후 다시 보내 주세요 (전송이 너무 잦습니다)"}, 429)

@@ -8,7 +8,7 @@
 | 항목 | 내용 |
 |---|---|
 | 주소 | `POST https://akansas.synology.me/api/reports` (NAS 역방향 프록시 → rtsarena-web, JSON, 최대 3MB) |
-| 인증 | `X-Arena-Token` = `ARENA_UPLOAD_TOKEN` (리플레이 업로드와 같은 값) |
+| 인증 | 기본은 없음 (IP 당 시간 한도·크기·보관 한도로 보호). `ARENA_REPORTS_TOKEN` 을 정하면 `X-Arena-Token` 이 그 값이어야 함 |
 | 내용 | 통합런처·라크무 엔진 버전, OS, 사용자 설명, 오류(제목·메시지·traceback), 라크무 진단 리포트(PC 사양·게임 파일 상태·설정 — 비밀번호/토큰은 가림·ddraw.ini·RhakMU.ERR·Launcher.LOG·rkp2p.log), 통합런처 로그 끝부분 |
 | 저장 | `data/reports/<YYYY-MM>/<번호>.json.gz` — 번호 예: `20261129-110102-a1b2c3` (사용자 화면에도 표시) |
 | 한도 | 최근 2000개·500MB 를 넘으면 오래된 것부터 삭제, 같은 IP 시간당 20개 (환경변수로 조절). 프록시 뒤에서는 X-Forwarded-For 의 실제 IP 기준 |

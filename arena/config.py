@@ -16,6 +16,8 @@ class Config:
         self.port = int(_env("ARENA_PORT", "8080"))
         # 런처 업로드 토큰. 비워 두면 토큰 없이 받는다(개발용). 실제 값은 저장소에 넣지 않는다.
         self.upload_token = _env("ARENA_UPLOAD_TOKEN")
+        # 에러리포트 토큰 (비우면 검사 안 함 — 기본). 리플레이 업로드 토큰과 별개.
+        self.reports_token = _env("ARENA_REPORTS_TOKEN")
         # 에러리포트 관리 화면(/admin/reports) 비밀번호. 비워 두면 관리 화면이 꺼진다(404). 리포트 받기는 계속된다.
         self.admin_token = _env("ARENA_ADMIN_TOKEN")
         # 에러리포트 보관 한도: 개수, 용량(MB), 같은 IP 에서 시간당 최대 개수

@@ -90,11 +90,22 @@ class ReportApiTests(_Server):
         self.assertEqual(self.get("/admin/reports/../../etc", "admin-pw")[0], 404)
 
     def test_rejections(self):
-        self.assertEqual(self.post(json.dumps(REPORT).encode(), token="bad")[0], 401)
+        self.assertEqual(self.post(json.dumps(REPORT).encode(), token="")[0], 200)   # 토큰 없는 런처도 받음
         self.assertEqual(self.post(b"not json")[0], 422)
         self.assertEqual(self.post(json.dumps({"app": "x"}).encode())[0], 422)      # 필수 항목 없음
-        self.assertEqual(self.post(json.dumps(REPORT).encode())[0], 200)
         self.assertEqual(self.post(json.dumps(REPORT).encode())[0], 429)            # IP 당 시간 한도(3, 실패 포함)
+
+    def test_optional_reports_token(self):
+        self.tearDown()
+        os.environ.update({"ARENA_DATA_DIR": self.tmp, "ARENA_REPORTS_TOKEN": "rt", "ARENA_ADMIN_TOKEN": "admin-pw"})
+        try:
+            self.httpd, _ = make_server(Config())
+        finally:
+            os.environ.pop("ARENA_REPORTS_TOKEN")
+        self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.assertEqual(self.post(json.dumps(REPORT).encode(), token="test-token")[0], 401)
+        self.assertEqual(self.post(json.dumps(REPORT).encode(), token="rt")[0], 200)
 
     def test_forwarded_ip_behind_nas_proxy(self):
         """역방향 프록시 뒤: 사용자마다 따로 한도를 센다 (127.0.0.1 = 프록시 → X-Forwarded-For 사용)."""
