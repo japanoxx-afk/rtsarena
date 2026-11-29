@@ -14,7 +14,7 @@ from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import games
+from . import games, online
 from .config import Config
 from .db import Database
 from .games import rakmu, wanggun
@@ -624,6 +624,9 @@ class Handler(BaseHTTPRequestHandler):
             path, fname = got
             disp = f"attachment; filename=\"replay{Path(fname).suffix}\"; filename*=UTF-8''{q(fname)}"
             return self._send(200, path.read_bytes(), "application/octet-stream", {"Content-Disposition": disp})
+        if parts == ["api", "online"]:
+            return self._send(200, json.dumps(online.snapshot(self.presence, self.servers), ensure_ascii=False).encode(),
+                              "application/json; charset=utf-8", {"Cache-Control": "no-store"})
         if parts[0] == "api" and len(parts) == 3 and parts[2] == "matches.json":
             g = games.get(parts[1])
             if not g:
@@ -733,9 +736,38 @@ class Handler(BaseHTTPRequestHandler):
         log.info("report %s from %s (%s %s)", rid, ip, report.get("app"), report.get("app_version"))
         return self.json({"ok": True, "id": rid})
 
+    def _post_presence(self, n: int):
+        """통합런처 하트비트 → 지금 접속자 수를 바로 돌려준다 (런처는 이 요청 하나로 표시까지 한다)."""
+        if n <= 0 or n > 4096:
+            self.close_connection = True
+            return self.json({"ok": False, "message": "크기가 올바르지 않습니다"}, 413)
+        data = self.rfile.read(n)
+        if self.cfg.upload_token:
+            got = self.headers.get("X-Arena-Token", "")
+            if not hmac.compare_digest(got.encode(), self.cfg.upload_token.encode()):
+                return self.json({"ok": False, "message": "업로드 토큰이 맞지 않습니다"}, 401)
+        try:
+            body = json.loads(data.decode("utf-8"))
+            if not isinstance(body, dict):
+                raise ValueError
+        except (ValueError, UnicodeDecodeError):
+            return self.json({"ok": False, "message": "JSON 이 아닙니다"}, 422)
+        err = self.presence.beat(body, self.client_ip())
+        if err:
+            return self.json({"ok": False, "message": err}, 429 if "제한" in err else 422)
+        return self.json(online.snapshot(self.presence, self.servers))
+
     def do_POST(self):
         u = urllib.parse.urlsplit(self.path)
         parts = [p for p in u.path.split("/") if p]
+        if parts == ["api", "presence"]:
+            try:
+                return self._post_presence(int(self.headers.get("Content-Length", "0") or 0))
+            except ValueError:
+                return self.json({"ok": False, "message": "크기가 올바르지 않습니다"}, 413)
+            except Exception:  # noqa: BLE001
+                log.exception("POST /api/presence 실패")
+                return self.json({"ok": False, "message": "서버 오류"}, 500)
         if parts == ["api", "reports"]:
             try:
                 n = int(self.headers.get("Content-Length", "0"))
@@ -827,8 +859,11 @@ def make_server(cfg: Config) -> tuple[ThreadingHTTPServer, Store]:
     launcher.get()   # 시작하자마자 뒤에서 한 번 받아 둔다
     reports = ReportStore(cfg.reports_dir, cfg.reports_max_files, cfg.reports_max_mb * 1024 * 1024,
                           cfg.reports_per_ip_hour)
+    presence = online.Presence(cfg.presence_ttl)
+    servers = online.ServerStatus(cfg.online_sources(), cfg.online_poll_seconds)
+    servers.start()
     handler = type("BoundHandler", (Handler,), {"cfg": cfg, "store": store, "launcher": launcher,
-                                                "reports": reports})
+                                                "reports": reports, "presence": presence, "servers": servers})
     httpd = ThreadingHTTPServer((cfg.host, cfg.port), handler)
     return httpd, store
 

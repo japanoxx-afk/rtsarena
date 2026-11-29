@@ -32,6 +32,9 @@ class Config:
         # 태조왕건 더미서버(wanggun dummyserver.py 2.0+)의 전적 기록 — 같은 matches.json 형식
         self.wanggun_matches_file = _env("WANGGUN_MATCHES_FILE")
         self.wanggun_matches_url = _env("WANGGUN_MATCHES_URL")
+        # 접속자: 통합런처 하트비트 유효 시간(초), 게임 서버 상태 확인 주기(초)
+        self.presence_ttl = int(_env("ARENA_PRESENCE_TTL", "150"))
+        self.online_poll_seconds = int(_env("ARENA_ONLINE_POLL_SECONDS", "15"))
         # 리플레이 시간과 로비 서버 기록 시간의 허용 차이(분)
         self.match_window_minutes = int(_env("ARENA_MATCH_WINDOW_MINUTES", "15"))
         self.site_name = _env("ARENA_SITE_NAME", "RTS ARENA")
@@ -44,6 +47,17 @@ class Config:
         self.rakmu_launcher_version_url = _env(
             "RAKMU_LAUNCHER_VERSION_URL",
             "https://raw.githubusercontent.com/japanoxx-afk/new-rakum/main/version.json")
+
+    def online_sources(self) -> dict:
+        """게임 키 -> 게임 서버 상태 URL (접속자 수). 환경변수 <KEY>_ONLINE_URL 을 모두 읽는다
+        (RAKMU_ONLINE_URL, SAMCHUN_ONLINE_URL, WANGGUN_ONLINE_URL …). 새 게임은 변수만 더하면 된다."""
+        out = {}
+        for name, value in sorted(os.environ.items()):
+            if name.endswith("_ONLINE_URL") and value.strip():
+                key = name[:-len("_ONLINE_URL")].lower()
+                if key.isidentifier():
+                    out[key] = value.strip()
+        return out
 
     def install_url(self, game_key: str) -> str:
         return self.rakmu_install_url if game_key == "rakmu" else ""
