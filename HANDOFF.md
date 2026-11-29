@@ -31,6 +31,7 @@
 | 사이트 랭킹 = 게임 안 랭킹 | 2026-11-22 수정(98fe222): 다시보기 녹화 중복 제거 + 결과코드 판정. **NAS 반영 필요** |
 | **삼국지천명2 (드롭박스)** | 2026-11-26 구현·테스트 (21개 통과). 호환 서버 1.3.58(samchun 저장소)의 `data/matches.json` 을 1분마다 가져옴. 리더보드 = 게임 안 랭킹 (실제 서버 코드로 60판 만들어 대조, 완전 일치). **NAS: samchun 스택 배포 + rtsarena 코드·compose 업데이트 필요** |
 | **태조왕건 (드롭박스)** | 2026-11-28 구현·테스트. 더미서버 2.0(wanggun 저장소)의 `data/matches.json` 을 1분마다 가져옴. 리더보드 = 게임 안 순위 (실제 서버로 만든 기록으로 대조). 리플레이 없음. **NAS: wanggun 스택 배포(wanggun deploy/NAS_DEPLOY.md) + rtsarena 코드·compose 업데이트 필요** |
+| **통합런처 에러리포트** (2026-11-29) | `POST /api/reports`(업로드 토큰) → data/reports/, 관리 화면 `/admin/reports`(ARENA_ADMIN_TOKEN, Basic 인증). 테스트 tests/test_reports.py. **NAS 반영 필요** — deploy/REPORTS.md |
 | 참고 사이트 방문 | HTTPS 는 연결 거부, `curl http://jw2-arena.com/matches` 는 됨 (구조 참고용) |
 
 ## 3. 구조

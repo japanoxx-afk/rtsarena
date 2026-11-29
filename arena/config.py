@@ -16,6 +16,12 @@ class Config:
         self.port = int(_env("ARENA_PORT", "8080"))
         # 런처 업로드 토큰. 비워 두면 토큰 없이 받는다(개발용). 실제 값은 저장소에 넣지 않는다.
         self.upload_token = _env("ARENA_UPLOAD_TOKEN")
+        # 에러리포트 관리 화면(/admin/reports) 비밀번호. 비워 두면 관리 화면이 꺼진다(404). 리포트 받기는 계속된다.
+        self.admin_token = _env("ARENA_ADMIN_TOKEN")
+        # 에러리포트 보관 한도: 개수, 용량(MB), 같은 IP 에서 시간당 최대 개수
+        self.reports_max_files = int(_env("ARENA_REPORTS_MAX_FILES", "2000"))
+        self.reports_max_mb = int(_env("ARENA_REPORTS_MAX_MB", "500"))
+        self.reports_per_ip_hour = int(_env("ARENA_REPORTS_PER_IP_HOUR", "20"))
         # 라크무 로비 서버의 전적 기록(승패 결과). 파일이 있으면 파일, 없으면 URL.
         self.rakmu_matches_file = _env("RAKMU_MATCHES_FILE")
         self.rakmu_matches_url = _env("RAKMU_MATCHES_URL")
@@ -51,6 +57,10 @@ class Config:
     @property
     def db_path(self) -> Path:
         return self.data_dir / "arena.sqlite3"
+
+    @property
+    def reports_dir(self) -> Path:
+        return self.data_dir / "reports"
 
     @property
     def replay_dir(self) -> Path:

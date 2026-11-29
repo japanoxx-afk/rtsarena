@@ -1,6 +1,7 @@
-"""HTTP 서버: 전적 페이지(서버에서 HTML 생성) + 런처 업로드 API + 리플레이 다운로드."""
+"""HTTP 서버: 전적 페이지(서버에서 HTML 생성) + 런처 업로드 API + 리플레이 다운로드 + 통합런처 에러리포트."""
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import json
@@ -19,6 +20,7 @@ from .db import Database
 from .games import rakmu, wanggun
 from .launcher_info import LauncherInfo
 from .rakmu_server import RakmuServerSource
+from .reports import MAX_REPORT_BYTES, ReportError, ReportStore
 from .store import Store
 
 log = logging.getLogger("arena.web")
@@ -597,6 +599,8 @@ class Handler(BaseHTTPRequestHandler):
         parts = [urllib.parse.unquote(p) for p in u.path.split("/") if p]
         if not parts:
             return self.redirect(f"/{games.DEFAULT}/matches")
+        if parts[0] == "admin" and len(parts) >= 2 and parts[1] == "reports":
+            return self._admin_reports(parts[2:], params)
         if parts[0] == "healthz":
             # DB 가 실제로 응답해야 healthy (멈추면 Portainer 에서 unhealthy 로 보인다)
             try:
@@ -656,9 +660,74 @@ class Handler(BaseHTTPRequestHandler):
             return self.html(page_player(self.cfg, self.store, game, parts[2], params))
         return self.not_found()
 
+    # ------------------------------------------------------------ 에러리포트
+    def _admin_ok(self) -> bool:
+        """HTTP Basic 인증: 아이디는 아무거나, 비밀번호 = ARENA_ADMIN_TOKEN."""
+        want = self.cfg.admin_token
+        auth = self.headers.get("Authorization", "")
+        if want and auth.startswith("Basic "):
+            try:
+                _, _, pw = base64.b64decode(auth[6:]).decode("utf-8").partition(":")
+            except (ValueError, UnicodeDecodeError):
+                return False
+            return hmac.compare_digest(pw.encode(), want.encode())
+        return False
+
+    def _admin_reports(self, rest, params):
+        if not self.cfg.admin_token:
+            return self.not_found()
+        if not self._admin_ok():
+            return self._send(401, "로그인이 필요합니다".encode("utf-8"), "text/plain; charset=utf-8",
+                              {"WWW-Authenticate": 'Basic realm="RTS ARENA reports", charset="UTF-8"'})
+        if not rest:
+            return self.html(page_reports(self.cfg, self.reports.recent()))
+        rid = rest[0]
+        raw = rid.endswith(".json")
+        rec = self.reports.load(rid[:-5] if raw else rid)
+        if not rec:
+            return self.not_found()
+        if raw:
+            body = json.dumps(rec, ensure_ascii=False, indent=2).encode("utf-8")
+            return self._send(200, body, "application/json; charset=utf-8",
+                              {"Content-Disposition": f'attachment; filename="report-{rec["id"]}.json"'})
+        return self.html(page_report(self.cfg, rec))
+
+    def _post_report(self, n: int):
+        if n <= 0 or n > MAX_REPORT_BYTES:
+            self.close_connection = True
+            return self.json({"ok": False, "message": "리포트 크기가 올바르지 않습니다"}, 413)
+        data = self.rfile.read(n)
+        if self.cfg.upload_token:
+            got = self.headers.get("X-Arena-Token", "")
+            if not hmac.compare_digest(got.encode(), self.cfg.upload_token.encode()):
+                return self.json({"ok": False, "message": "업로드 토큰이 맞지 않습니다"}, 401)
+        ip = self.client_address[0]
+        if not self.reports.allow(ip):
+            return self.json({"ok": False, "message": "잠시 후 다시 보내 주세요 (전송이 너무 잦습니다)"}, 429)
+        try:
+            report = ReportStore.parse(data)
+            rid = self.reports.save(report, ip)
+        except ReportError as exc:
+            return self.json({"ok": False, "message": str(exc)}, 422)
+        except Exception:  # noqa: BLE001
+            log.exception("에러리포트 저장 실패")
+            return self.json({"ok": False, "message": "서버 오류"}, 500)
+        log.info("report %s from %s (%s %s)", rid, ip, report.get("app"), report.get("app_version"))
+        return self.json({"ok": True, "id": rid})
+
     def do_POST(self):
         u = urllib.parse.urlsplit(self.path)
         parts = [p for p in u.path.split("/") if p]
+        if parts == ["api", "reports"]:
+            try:
+                n = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                n = 0
+            try:
+                return self._post_report(n)
+            except Exception:  # noqa: BLE001
+                log.exception("POST /api/reports 실패")
+                return self.json({"ok": False, "message": "서버 오류"}, 500)
         try:
             n = int(self.headers.get("Content-Length", "0"))
         except ValueError:
@@ -689,13 +758,59 @@ class Handler(BaseHTTPRequestHandler):
                           "url": f"/{parts[1]}/matches" if res.ok else ""}, code)
 
 
+# ---------------------------------------------------------------- 에러리포트 관리 화면
+def _admin_page(cfg, title: str, body: str) -> str:
+    return f"""<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
+<title>{e(title)} — {e(cfg.site_name)}</title><link rel="stylesheet" href="/static/app.css?v={CSS_VER}">
+<style>.rep td,.rep th{{padding:6px 10px;text-align:left;vertical-align:top}} .rep tr:nth-child(even){{background:rgba(255,255,255,.03)}}
+pre.rpt{{white-space:pre-wrap;word-break:break-all;background:rgba(0,0,0,.25);padding:12px;border-radius:6px;font-size:12px;max-height:600px;overflow:auto}}
+.kv td{{padding:3px 12px 3px 0}} .kv td:first-child{{opacity:.7}}</style></head>
+<body><main style="max-width:1200px;margin:0 auto;padding:24px">{body}</main></body></html>"""
+
+
+def page_reports(cfg, rows: list[dict]) -> str:
+    if not rows:
+        return _admin_page(cfg, "에러리포트", '<h1>에러리포트</h1><div class="empty">아직 받은 리포트가 없습니다.</div>')
+    trs = "".join(
+        f'<tr><td><a href="/admin/reports/{e(r["id"])}">{e(r["id"])}</a></td><td>{e(r["received"])}</td>'
+        f'<td>{e(r["game"])}</td><td>{e(r["app_version"])}</td><td>{e(r["kind"])}</td>'
+        f'<td>{e(r["title"])}</td><td>{e(r["description"])}</td><td>{e(r["ip"])}</td></tr>' for r in rows)
+    return _admin_page(cfg, "에러리포트", f"""<h1>에러리포트 <small>최근 {len(rows)}개</small></h1>
+<table class="rep"><tr><th>번호</th><th>받은 시각</th><th>게임</th><th>런처</th><th>종류</th><th>오류</th><th>사용자 설명</th><th>IP</th></tr>{trs}</table>""")
+
+
+def page_report(cfg, rec: dict) -> str:
+    r = rec.get("report", {})
+    meta = {"번호": rec.get("id"), "받은 시각": rec.get("received"), "IP": rec.get("ip"),
+            "런처": f'{r.get("app", "")} {r.get("app_version", "")}', "게임": r.get("game", ""),
+            "엔진": r.get("engine_version", ""), "종류": r.get("kind", ""), "보낸 시각(PC)": r.get("created", ""),
+            "OS": r.get("os", ""), "exe": r.get("frozen", "")}
+    kv = "".join(f"<tr><td>{e(k)}</td><td>{e(v)}</td></tr>" for k, v in meta.items())
+    err = r.get("error") or {}
+    err_html = ""
+    if err:
+        err_html = (f'<h2>오류: {e(err.get("title", ""))}</h2><pre class="rpt">{e(err.get("message", ""))}</pre>'
+                    + (f'<pre class="rpt">{e(err.get("traceback", ""))}</pre>' if err.get("traceback") else ""))
+    sections = "".join(f'<h2>{e(s.get("name", ""))}</h2><pre class="rpt">{e(s.get("text", ""))}</pre>'
+                       for s in r.get("sections", []) if isinstance(s, dict))
+    desc = (r.get("description") or "").strip()
+    return _admin_page(cfg, f"리포트 {rec.get('id')}", f"""<p><a href="/admin/reports">← 목록</a> ·
+<a href="/admin/reports/{e(rec.get('id'))}.json">원본 JSON 받기</a></p>
+<h1>리포트 {e(rec.get('id'))}</h1><table class="kv">{kv}</table>
+<h2>사용자 설명</h2><pre class="rpt">{e(desc) or "(없음)"}</pre>{err_html}{sections}""")
+
+
 def make_server(cfg: Config) -> tuple[ThreadingHTTPServer, Store]:
     db = Database(cfg.db_path)
     srcs = {k: RakmuServerSource(f, u) for k, (f, u) in cfg.lobby_sources().items()}
     store = Store(db, cfg.replay_dir, srcs.pop("rakmu"), cfg.match_window_minutes, srcs)
     launcher = LauncherInfo(cfg.rakmu_launcher_version_url, cfg.data_dir / "launcher_latest.json")
     launcher.get()   # 시작하자마자 뒤에서 한 번 받아 둔다
-    handler = type("BoundHandler", (Handler,), {"cfg": cfg, "store": store, "launcher": launcher})
+    reports = ReportStore(cfg.reports_dir, cfg.reports_max_files, cfg.reports_max_mb * 1024 * 1024,
+                          cfg.reports_per_ip_hour)
+    handler = type("BoundHandler", (Handler,), {"cfg": cfg, "store": store, "launcher": launcher,
+                                                "reports": reports})
     httpd = ThreadingHTTPServer((cfg.host, cfg.port), handler)
     return httpd, store
 
