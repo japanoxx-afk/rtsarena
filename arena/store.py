@@ -64,8 +64,8 @@ class Store:
         game = games.get(game_key)
         if not game or not game.ready:
             return UploadResult(False, "rejected", f"지원하지 않는 게임: {game_key}")
-        if game_key == "samchun":
-            return self._ingest_samchun(data, filename, uploader)
+        if game_key in ("samchun", "wanggun"):
+            return self._ingest_by_players(game_key, data, filename, uploader)
         if game_key != "rakmu":
             return UploadResult(False, "rejected", "아직 해석기가 없는 게임입니다")
         sha = hashlib.sha256(data).hexdigest()
@@ -161,40 +161,42 @@ class Store:
         msg = "새 경기로 저장했습니다" if status == "created" else "같은 경기에 리플레이를 추가했습니다"
         return UploadResult(True, status, msg, mhash)
 
-    def _ingest_samchun(self, data: bytes, filename: str, uploader: str) -> UploadResult:
-        """삼국지천명2 .screplay: 호환 서버 경기(server_ref)나 같은 사람·시간의 경기에 붙이고, 없으면 새 경기.
-
-        승패는 호환 서버 결과만 쓴다 (리플레이에는 승패가 없다). 같은 경기를 두 사람이 올리면 리플레이 2개로 보관.
+    def _ingest_by_players(self, game_key: str, data: bytes, filename: str, uploader: str) -> UploadResult:
+        """삼국지천명2 .screplay · 태조왕건 .wgr: 게임 서버 경기(server_ref)나 같은 사람·시간의 경기에 붙이고,
+        없으면 새 경기. 승패는 게임 서버 결과만 쓴다 (리플레이에는 승패가 없다).
+        같은 경기를 두 사람이 올리면 리플레이 2개로 보관.
         """
-        game_key = "samchun"
+        mod = games.get(game_key).module
         sha = hashlib.sha256(data).hexdigest()
         row = self.db.one("SELECT m.hash FROM replays r JOIN matches m ON m.id=r.match_id WHERE r.sha256=?", (sha,))
         if row:
             return UploadResult(True, "duplicate", "이미 올라간 리플레이입니다", row["hash"])
         try:
-            info = samchun.parse_replay(data, filename)
-        except samchun.ReplayError as e:
+            info = mod.parse_replay(data, filename)
+        except mod.ReplayError as e:
             return UploadResult(False, "rejected", str(e))
-        if not samchun.is_multiplayer(info):
+        if not mod.is_multiplayer(info):
             return UploadResult(False, "rejected", "상대 플레이어가 없는 경기(싱글·나 + 컴퓨터)는 저장하지 않습니다")
         names = [p.name for p in info.players]
         src = self.source(game_key)
-        rec = src.find(info.start, names, len(names), self.window) if src else None
+        # 게임 서버 기록의 time = 첫 결과 보고 시각 = 경기 끝 → 리플레이의 끝 시각으로 찾는다
+        # (시작 시각으로 찾으면 창(15분)보다 긴 경기는 못 찾았다)
+        rec = src.find(info.end, names, len(names), self.window) if src else None
         results, source = {}, None
         if rec and rec.results:
             by_name = {k.lower(): v for k, v in rec.results.items()}
             results = {p.index: by_name.get(p.name.lower()) for p in info.players}
             source = "server"
         played = info.start.strftime("%Y-%m-%d %H:%M:%S")
-        fname = _safe_filename(filename or f"{info.end:%Y-%m-%d_%H-%M-%S}_auto{samchun.EXT}")
-        if not fname.lower().endswith(samchun.EXT):
-            fname += samchun.EXT
+        fname = _safe_filename(filename or f"{info.end:%Y-%m-%d_%H-%M-%S}{mod.EXT}")
+        if not fname.lower().endswith(mod.EXT):
+            fname += mod.EXT
         with self.db.tx() as c:
             m = None
             if rec:
                 m = c.execute("SELECT * FROM matches WHERE game=? AND server_ref=?", (game_key, rec.ref)).fetchone()
             if m is None:
-                m = self._find_same_players(c, game_key, names, info.start)
+                m = self._find_same_players(c, game_key, names, info.start, info.end)
             status = "merged" if m else "created"
             if m is None:
                 mhash = hashlib.sha256(f"{game_key}|replay|{played}|{sha}".encode()).hexdigest()
@@ -205,11 +207,11 @@ class Store:
                      rec.ref if rec else None, (str(rec.raw.get("room") or "")[:64] or None) if rec else None))
                 mid = cur.lastrowid
                 for p in info.players:
-                    c.execute("INSERT INTO match_players(match_id,slot,name,race,result) VALUES(?,?,?,NULL,?)",
-                              (mid, p.index, p.name, results.get(p.index)))
+                    c.execute("INSERT INTO match_players(match_id,slot,name,race,result) VALUES(?,?,?,?,?)",
+                              (mid, p.index, p.name, p.race if mod.RACES else None, results.get(p.index)))
             else:
                 mid, mhash = m["id"], m["hash"]
-                if info.map_path and (not m["map_path"] or m["map_name"] == samchun.UNKNOWN_MAP):
+                if info.map_path and (not m["map_path"] or m["map_name"] == mod.UNKNOWN_MAP):
                     c.execute("UPDATE matches SET map_path=?, map_name=? WHERE id=?", (info.map_path, info.map_name, mid))
                 if info.duration > (m["duration"] or 0):
                     c.execute("UPDATE matches SET duration=? WHERE id=?", (info.duration, mid))
@@ -219,7 +221,7 @@ class Store:
                 if set_results:
                     c.execute("UPDATE matches SET result_source='server' WHERE id=?", (mid,))
                 self._merge_players(c, mid, info.players, results, set_results)
-            rel = Path(game_key) / info.start.strftime("%Y%m") / f"{sha[:16]}{samchun.EXT}"
+            rel = Path(game_key) / info.start.strftime("%Y%m") / f"{sha[:16]}{mod.EXT}"
             dest = self.replay_dir / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(data)
@@ -229,17 +231,20 @@ class Store:
         msg = "새 경기로 저장했습니다" if status == "created" else "같은 경기에 리플레이를 추가했습니다"
         return UploadResult(True, status, msg, mhash)
 
-    def _find_same_players(self, c, game_key, names, when):
-        """시간 창 안에서 참가자 이름이 같은 경기 (가장 가까운 것). 맵·시드가 없는 게임용."""
+    def _find_same_players(self, c, game_key, names, when, end=None):
+        """시간 창 안에서 참가자 이름이 같은 경기 (가장 가까운 것). 맵·시드가 없는 게임용.
+        when = 경기 시작, end = 경기 끝 (서버 기록으로 만든 경기의 played_at 은 결과 시각 = 끝)."""
+        end = end or when
         lo = (when - dt.timedelta(minutes=self.window)).strftime("%Y-%m-%d %H:%M:%S")
-        hi = (when + dt.timedelta(minutes=self.window)).strftime("%Y-%m-%d %H:%M:%S")
+        hi = (end + dt.timedelta(minutes=self.window)).strftime("%Y-%m-%d %H:%M:%S")
         want = {n.lower() for n in names}
         best, gap = None, None
         for m in c.execute("SELECT * FROM matches WHERE game=? AND played_at BETWEEN ? AND ?", (game_key, lo, hi)).fetchall():
             have = {r[0].lower() for r in c.execute("SELECT name FROM match_players WHERE match_id=?", (m["id"],))}
             if have != want:
                 continue
-            g = abs((dt.datetime.strptime(m["played_at"], "%Y-%m-%d %H:%M:%S") - when).total_seconds())
+            t = dt.datetime.strptime(m["played_at"], "%Y-%m-%d %H:%M:%S")
+            g = min(abs((t - when).total_seconds()), abs((t - end).total_seconds()))
             if gap is None or g < gap:
                 best, gap = m, g
         return best

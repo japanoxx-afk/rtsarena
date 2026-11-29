@@ -608,6 +608,33 @@ WANGGUN_RAW = [
 WANGGUN_SERVER_RANKING = [("궁예", 1010, 1, 0, 0), ("왕건", 1000, 1, 1, 0), ("견훤", 990, 0, 1, 0)]
 
 
+def make_wgr(names, finished_at, duration, mapname, salt=b""):
+    """태조왕건 런처 replay_store 형식의 작은 .wgr (참가자 표만 채운 initial.sav)."""
+    import hashlib
+    import io
+    import struct
+    import zipfile
+    from arena.games import wanggun as W
+    sav = bytearray(struct.pack("<H", 0x65) + bytes(W.PLAYER_OFFSET - 2 + 9 * W.PLAYER_SIZE))
+    for i, n in enumerate(names):
+        row = W.PLAYER_OFFSET + i * W.PLAYER_SIZE
+        sav[row + 4], sav[row + 5] = i % 3, 0x20
+        raw = n.encode("cp949")
+        sav[row + 7:row + 7 + len(raw)] = raw
+    for i in range(len(names), len(names) + 2):                       # 컴퓨터 2
+        sav[W.PLAYER_OFFSET + i * W.PLAYER_SIZE + 5] = 0x10
+    payload = {"000001.initial.sav": bytes(sav), "000001.events.bin": b"ev" + salt}
+    meta = {"format": 1, "complete": True, "kind": "commands", "id": "a6cbfef0-2882-4dbf-b81c-c8782072d9f8",
+            "finished_at": finished_at, "duration_seconds": duration, "map": mapname,
+            "payload": {k: {"size": len(v), "sha256": hashlib.sha256(v).hexdigest()} for k, v in payload.items()}}
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for k, v in payload.items():
+            z.writestr(k, v)
+        z.writestr("manifest.json", json.dumps(meta, ensure_ascii=False))
+    return buf.getvalue()
+
+
 class WanggunTests(unittest.TestCase):
     """드롭박스 태조왕건: 더미서버 matches.json → 리더보드(= 게임 안 순위)·전적기록."""
 
@@ -639,8 +666,38 @@ class WanggunTests(unittest.TestCase):
         game = get("wanggun")
         self.assertTrue(game.ready)
         html = web.page_matches(cfg, st, game, {})
-        self.assertIn("리플레이 미지원", html)
+        self.assertIn("리플레이 없음", html)
         self.assertIn("고려벌판", html)
         self.assertIn("github.com/japanoxx-afk/wanggun/releases", web.page_download(cfg, game))
         self.assertEqual(st.ingest("wanggun", b"junk", "x.bin").status, "rejected")
         db.conn.close()
+
+    def test_replay_upload_attaches_to_server_match(self):
+        """통합런처가 올린 .wgr: 더미서버 경기(같은 사람, 끝 시각)에 붙고, 두 사람이 올리면 리플레이 2개."""
+        db = Database(Path(self.tmp) / "a.sqlite3")
+        st = Store(db, Path(self.tmp) / "replays", None, 15, {"wanggun": FakeSource(WANGGUN_RAW)})
+        st.import_server_records("wanggun")
+        # 20:00 시작 ~ 20:29:50 끝 (30분 경기, 서버 결과 20:30) — 끝 시각은 UTC 로 저장된다
+        a = make_wgr(["왕건", "견훤"], "2026-11-27T11:29:50+00:00", 1790, "Maps\\Multi\\고려벌판.wgm")
+        b = make_wgr(["왕건", "견훤"], "2026-11-27T11:29:52+00:00", 1792, "Maps\\Multi\\고려벌판.wgm", salt=b"2")
+        r1 = st.ingest("wanggun", a, "2026-11-27_20-29-50.wgr", "왕건")
+        self.assertEqual((r1.ok, r1.status), (True, "merged"), r1.message)
+        r2 = st.ingest("wanggun", b, "2026-11-27_20-29-52.wgr", "견훤")
+        self.assertEqual((r2.status, r2.match_hash), ("merged", r1.match_hash))
+        self.assertEqual(st.ingest("wanggun", a, "again.wgr").status, "duplicate")
+        m = st.match("wanggun", r1.match_hash)
+        self.assertEqual(len(m["replays"]), 2)
+        self.assertEqual({p["name"]: p["result"] for p in m["players"]}, {"왕건": "win", "견훤": "lose"})
+        self.assertEqual(st.match_rows("wanggun")[0], 2)                      # 새 경기를 만들지 않음
+        solo = make_wgr(["왕건"], "2026-11-27T12:00:00+00:00", 300, "x.wgm")
+        self.assertEqual(st.ingest("wanggun", solo, "s.wgr").status, "rejected")   # 혼자(나 + 컴퓨터)
+        db.conn.close()
+
+    @unittest.skipUnless(Path("/mnt/user-data/uploads/wanggun/Replays/2026-10-18_14-22-01.wgr").is_file(), "실제 .wgr 없음")
+    def test_real_wgr_parses(self):
+        from arena.games import wanggun
+        info = wanggun.parse_replay(Path("/mnt/user-data/uploads/wanggun/Replays/2026-10-18_14-22-01.wgr").read_bytes())
+        self.assertEqual([p.name for p in info.players], ["WangGun"])     # 나 + 컴퓨터 3
+        self.assertEqual(info.map_name, "(4)다리와 다리")
+        self.assertEqual(info.end.strftime("%H:%M"), "14:22")
+        self.assertFalse(wanggun.is_multiplayer(info))
