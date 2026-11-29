@@ -661,6 +661,24 @@ class Handler(BaseHTTPRequestHandler):
         return self.not_found()
 
     # ------------------------------------------------------------ 에러리포트
+    def client_ip(self) -> str:
+        """실제 접속 IP. NAS 역방향 프록시(https://akansas.synology.me/ → 이 컨테이너)를 거치면 바로 앞 주소가
+        NAS(사설/루프백)이므로, 그때만 X-Forwarded-For / X-Real-IP 를 믿는다 (밖에서 꾸민 헤더는 무시)."""
+        import ipaddress
+        peer = self.client_address[0]
+        try:
+            trusted = ipaddress.ip_address(peer).is_private or ipaddress.ip_address(peer).is_loopback
+        except ValueError:
+            trusted = False
+        if trusted:
+            fwd = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip() or \
+                  (self.headers.get("X-Real-IP") or "").strip()
+            try:
+                return str(ipaddress.ip_address(fwd))
+            except ValueError:
+                pass
+        return peer
+
     def _admin_ok(self) -> bool:
         """HTTP Basic 인증: 아이디는 아무거나, 비밀번호 = ARENA_ADMIN_TOKEN."""
         want = self.cfg.admin_token
@@ -701,7 +719,7 @@ class Handler(BaseHTTPRequestHandler):
             got = self.headers.get("X-Arena-Token", "")
             if not hmac.compare_digest(got.encode(), self.cfg.upload_token.encode()):
                 return self.json({"ok": False, "message": "업로드 토큰이 맞지 않습니다"}, 401)
-        ip = self.client_address[0]
+        ip = self.client_ip()
         if not self.reports.allow(ip):
             return self.json({"ok": False, "message": "잠시 후 다시 보내 주세요 (전송이 너무 잦습니다)"}, 429)
         try:

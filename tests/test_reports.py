@@ -88,6 +88,23 @@ class ReportApiTests(unittest.TestCase):
         self.assertEqual(self.post(json.dumps(REPORT).encode())[0], 200)
         self.assertEqual(self.post(json.dumps(REPORT).encode())[0], 429)            # IP 당 시간 한도(3, 실패 포함)
 
+    def test_forwarded_ip_behind_nas_proxy(self):
+        """역방향 프록시 뒤: 사용자마다 따로 한도를 센다 (127.0.0.1 = 프록시 → X-Forwarded-For 사용)."""
+        body = json.dumps(REPORT).encode()
+        for user in ("1.1.1.1", "2.2.2.2"):
+            for _ in range(3):
+                req = urllib.request.Request(self.url + "/api/reports", data=body, method="POST",
+                                             headers={"X-Arena-Token": "test-token", "X-Forwarded-For": user})
+                with urllib.request.urlopen(req, timeout=5) as r:
+                    self.assertEqual(r.status, 200)
+        req = urllib.request.Request(self.url + "/api/reports", data=body, method="POST",
+                                     headers={"X-Arena-Token": "test-token", "X-Forwarded-For": "1.1.1.1"})
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            urllib.request.urlopen(req, timeout=5)
+        self.assertEqual(cm.exception.code, 429)
+        code, html = self.get("/admin/reports", "admin-pw")
+        self.assertIn("2.2.2.2", html)
+
     def test_admin_disabled_without_token(self):
         self.tearDown()
         os.environ["ARENA_ADMIN_TOKEN"] = ""
