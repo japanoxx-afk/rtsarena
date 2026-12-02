@@ -66,6 +66,13 @@ class Presence:
             }
         return None
 
+    def has(self, cid: str, now: float | None = None) -> bool:
+        """지금 접속자에 있는 설치 ID 인가 (채팅 글쓰기 조건)."""
+        now = time.time() if now is None else now
+        with self._lock:
+            v = self._seen.get(str(cid).lower())
+            return bool(v) and now - v["t"] <= self.ttl
+
     def counts(self, now: float | None = None) -> dict:
         now = time.time() if now is None else now
         with self._lock:
@@ -100,6 +107,7 @@ class ServerStatus:
         self._state = {k: {"online": None, "in_game": None, "rooms": None, "ok": False, "checked": ""}
                        for k in self.sources}
         self._stop = threading.Event()
+        self.on_room = None          # fn(key, rooms) — 방 수가 늘었을 때 (채팅 알림)
 
     def check(self, key: str):
         url = self.sources[key]
@@ -121,7 +129,15 @@ class ServerStatus:
                     pass
             st["error"] = f"{type(e).__name__}: {e}"[:200]
         with self._lock:
+            before = self._state.get(key) or {}
             self._state[key] = st
+        # 방이 새로 생김: 앞뒤 확인이 모두 정상이고 방 수가 늘었을 때만 (처음 확인·서버 재시작 직후는 알리지 않음)
+        if self.on_room and st["ok"] and before.get("ok") and st["rooms"] is not None \
+                and before.get("rooms") is not None and st["rooms"] > before["rooms"]:
+            try:
+                self.on_room(key, st["rooms"])
+            except Exception:  # noqa: BLE001
+                log.exception("방 알림 실패")
 
     def snapshot(self) -> dict:
         with self._lock:
@@ -146,9 +162,11 @@ class ServerStatus:
         self._stop.set()
 
 
-def snapshot(presence: Presence, servers: ServerStatus) -> dict:
+def snapshot(presence: Presence, servers: ServerStatus, chat=None) -> dict:
     out = {"ok": True, "time": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
            "launcher": presence.counts(), "servers": servers.snapshot()}
     for v in out["servers"].values():
         v.pop("error", None)
+    if chat is not None:
+        out["chat"] = {"room": chat.room, "last": chat.last}      # 런처가 새 글이 있는지 아는 용도
     return out

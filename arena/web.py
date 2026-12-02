@@ -14,6 +14,7 @@ from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from . import chat as chatmod
 from . import games, online
 from .config import Config
 from .db import Database
@@ -624,8 +625,11 @@ class Handler(BaseHTTPRequestHandler):
             path, fname = got
             disp = f"attachment; filename=\"replay{Path(fname).suffix}\"; filename*=UTF-8''{q(fname)}"
             return self._send(200, path.read_bytes(), "application/octet-stream", {"Content-Disposition": disp})
+        if parts == ["api", "chat"]:
+            return self._send(200, json.dumps(self.chat.since(params.get("after")), ensure_ascii=False).encode(),
+                              "application/json; charset=utf-8", {"Cache-Control": "no-store"})
         if parts == ["api", "online"]:
-            return self._send(200, json.dumps(online.snapshot(self.presence, self.servers), ensure_ascii=False).encode(),
+            return self._send(200, json.dumps(online.snapshot(self.presence, self.servers, self.chat), ensure_ascii=False).encode(),
                               "application/json; charset=utf-8", {"Cache-Control": "no-store"})
         if parts[0] == "api" and len(parts) == 3 and parts[2] == "matches.json":
             g = games.get(parts[1])
@@ -780,11 +784,41 @@ class Handler(BaseHTTPRequestHandler):
         err = self.presence.beat(body, self.client_ip())
         if err:
             return self.json({"ok": False, "message": err}, 429 if "제한" in err else 422)
-        return self.json(online.snapshot(self.presence, self.servers))
+        return self.json(online.snapshot(self.presence, self.servers, self.chat))
+
+    def _post_chat(self, n: int):
+        """채팅 글 쓰기·접속 알림. 접속자(하트비트를 보낸 익명 설치 ID)만 쓸 수 있다. 응답 = after 뒤의 글."""
+        if n <= 0 or n > 4096:
+            self.close_connection = True
+            return self.json({"ok": False, "message": "크기가 올바르지 않습니다"}, 413)
+        try:
+            body = json.loads(self.rfile.read(n).decode("utf-8"))
+            if not isinstance(body, dict):
+                raise ValueError
+        except (ValueError, UnicodeDecodeError):
+            return self.json({"ok": False, "message": "JSON 이 아닙니다"}, 422)
+        cid = str(body.get("id", "")).lower()
+        if not self.presence.has(cid):
+            return self.json({"ok": False, "message": "접속자 확인이 아직 안 됐습니다. 잠시 뒤에 다시 보내세요"}, 403)
+        if body.get("event") == "enter":
+            self.chat.enter(cid, body.get("nick"), str(body.get("game", "")))
+        else:
+            err = self.chat.post(cid, self.client_ip(), body.get("nick"), body.get("text"))
+            if err:
+                return self.json({"ok": False, "message": err}, 429 if "잠시" in err else 422)
+        return self.json(self.chat.since(body.get("after")))
 
     def do_POST(self):
         u = urllib.parse.urlsplit(self.path)
         parts = [p for p in u.path.split("/") if p]
+        if parts == ["api", "chat"]:
+            try:
+                return self._post_chat(int(self.headers.get("Content-Length", "0") or 0))
+            except ValueError:
+                return self.json({"ok": False, "message": "크기가 올바르지 않습니다"}, 413)
+            except Exception:  # noqa: BLE001
+                log.exception("POST /api/chat 실패")
+                return self.json({"ok": False, "message": "서버 오류"}, 500)
         if parts == ["api", "presence"]:
             try:
                 return self._post_presence(int(self.headers.get("Content-Length", "0") or 0))
@@ -935,9 +969,12 @@ def make_server(cfg: Config) -> tuple[ThreadingHTTPServer, Store]:
                           cfg.reports_per_ip_hour)
     presence = online.Presence(cfg.presence_ttl)
     servers = online.ServerStatus(cfg.online_sources(), cfg.online_poll_seconds)
+    chat = chatmod.Chat()
+    servers.on_room = chat.room_created
     servers.start()
     handler = type("BoundHandler", (Handler,), {"cfg": cfg, "store": store, "launcher": launcher,
-                                                "reports": reports, "presence": presence, "servers": servers})
+                                                "reports": reports, "presence": presence, "servers": servers,
+                                                "chat": chat})
     httpd = ThreadingHTTPServer((cfg.host, cfg.port), handler)
     return httpd, store
 

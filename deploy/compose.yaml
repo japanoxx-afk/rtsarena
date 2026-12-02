@@ -41,6 +41,7 @@ services:
       RAKMU_ONLINE_URL: ${RAKMU_ONLINE_URL:-http://host.docker.internal:30011/online}        # 라크무 server 0.9025+
       SAMCHUN_ONLINE_URL: ${SAMCHUN_ONLINE_URL:-http://host.docker.internal:4902/healthz}    # 삼국지천명2
       WANGGUN_ONLINE_URL: ${WANGGUN_ONLINE_URL:-http://host.docker.internal:9010/healthz}    # 태조왕건
+      IOP_ONLINE_URL: ${IOP_ONLINE_URL:-http://host.docker.internal:6308/healthz}            # 임팩트 오브 파워 (iop 스택)
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
