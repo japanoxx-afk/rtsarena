@@ -16,6 +16,14 @@ class Config:
         self.port = int(_env("ARENA_PORT", "8080"))
         # 런처 업로드 토큰. 비워 두면 토큰 없이 받는다(개발용). 실제 값은 저장소에 넣지 않는다.
         self.upload_token = _env("ARENA_UPLOAD_TOKEN")
+        # 에러리포트 토큰 (비우면 검사 안 함 — 기본). 리플레이 업로드 토큰과 별개.
+        self.reports_token = _env("ARENA_REPORTS_TOKEN")
+        # 에러리포트 관리 화면(/admin/reports) 비밀번호. 비워 두면 관리 화면이 꺼진다(404). 리포트 받기는 계속된다.
+        self.admin_token = _env("ARENA_ADMIN_TOKEN")
+        # 에러리포트 보관 한도: 개수, 용량(MB), 같은 IP 에서 시간당 최대 개수
+        self.reports_max_files = int(_env("ARENA_REPORTS_MAX_FILES", "2000"))
+        self.reports_max_mb = int(_env("ARENA_REPORTS_MAX_MB", "500"))
+        self.reports_per_ip_hour = int(_env("ARENA_REPORTS_PER_IP_HOUR", "20"))
         # 라크무 로비 서버의 전적 기록(승패 결과). 파일이 있으면 파일, 없으면 URL.
         self.rakmu_matches_file = _env("RAKMU_MATCHES_FILE")
         self.rakmu_matches_url = _env("RAKMU_MATCHES_URL")
@@ -26,6 +34,9 @@ class Config:
         # 태조왕건 더미서버(wanggun dummyserver.py 2.0+)의 전적 기록 — 같은 matches.json 형식
         self.wanggun_matches_file = _env("WANGGUN_MATCHES_FILE")
         self.wanggun_matches_url = _env("WANGGUN_MATCHES_URL")
+        # 접속자: 통합런처 하트비트 유효 시간(초), 게임 서버 상태 확인 주기(초)
+        self.presence_ttl = int(_env("ARENA_PRESENCE_TTL", "150"))
+        self.online_poll_seconds = int(_env("ARENA_ONLINE_POLL_SECONDS", "15"))
         # 리플레이 시간과 로비 서버 기록 시간의 허용 차이(분)
         self.match_window_minutes = int(_env("ARENA_MATCH_WINDOW_MINUTES", "15"))
         self.site_name = _env("ARENA_SITE_NAME", "RTS ARENA")
@@ -39,6 +50,17 @@ class Config:
             "RAKMU_LAUNCHER_VERSION_URL",
             "https://raw.githubusercontent.com/japanoxx-afk/new-rakum/main/version.json")
 
+    def online_sources(self) -> dict:
+        """게임 키 -> 게임 서버 상태 URL (접속자 수). 환경변수 <KEY>_ONLINE_URL 을 모두 읽는다
+        (RAKMU_ONLINE_URL, SAMCHUN_ONLINE_URL, WANGGUN_ONLINE_URL …). 새 게임은 변수만 더하면 된다."""
+        out = {}
+        for name, value in sorted(os.environ.items()):
+            if name.endswith("_ONLINE_URL") and value.strip():
+                key = name[:-len("_ONLINE_URL")].lower()
+                if key.isidentifier():
+                    out[key] = value.strip()
+        return out
+
     def install_url(self, game_key: str) -> str:
         return self.rakmu_install_url if game_key == "rakmu" else ""
 
@@ -51,6 +73,10 @@ class Config:
     @property
     def db_path(self) -> Path:
         return self.data_dir / "arena.sqlite3"
+
+    @property
+    def reports_dir(self) -> Path:
+        return self.data_dir / "reports"
 
     @property
     def replay_dir(self) -> Path:

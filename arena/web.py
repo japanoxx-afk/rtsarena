@@ -1,6 +1,7 @@
-"""HTTP 서버: 전적 페이지(서버에서 HTML 생성) + 런처 업로드 API + 리플레이 다운로드."""
+"""HTTP 서버: 전적 페이지(서버에서 HTML 생성) + 런처 업로드 API + 리플레이 다운로드 + 통합런처 에러리포트."""
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import json
@@ -13,12 +14,14 @@ from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import games
+from . import chat as chatmod
+from . import games, online
 from .config import Config
 from .db import Database
 from .games import rakmu, wanggun
 from .launcher_info import LauncherInfo
 from .rakmu_server import RakmuServerSource
+from .reports import MAX_REPORT_BYTES, ReportError, ReportStore, attachment, compare_rkr, first_rkr, match_key
 from .store import Store
 
 log = logging.getLogger("arena.web")
@@ -597,6 +600,8 @@ class Handler(BaseHTTPRequestHandler):
         parts = [urllib.parse.unquote(p) for p in u.path.split("/") if p]
         if not parts:
             return self.redirect(f"/{games.DEFAULT}/matches")
+        if parts[0] == "admin" and len(parts) >= 2 and parts[1] == "reports":
+            return self._admin_reports(parts[2:], params)
         if parts[0] == "healthz":
             # DB 가 실제로 응답해야 healthy (멈추면 Portainer 에서 unhealthy 로 보인다)
             try:
@@ -620,6 +625,12 @@ class Handler(BaseHTTPRequestHandler):
             path, fname = got
             disp = f"attachment; filename=\"replay{Path(fname).suffix}\"; filename*=UTF-8''{q(fname)}"
             return self._send(200, path.read_bytes(), "application/octet-stream", {"Content-Disposition": disp})
+        if parts == ["api", "chat"]:
+            return self._send(200, json.dumps(self.chat.since(params.get("after")), ensure_ascii=False).encode(),
+                              "application/json; charset=utf-8", {"Cache-Control": "no-store"})
+        if parts == ["api", "online"]:
+            return self._send(200, json.dumps(online.snapshot(self.presence, self.servers, self.chat), ensure_ascii=False).encode(),
+                              "application/json; charset=utf-8", {"Cache-Control": "no-store"})
         if parts[0] == "api" and len(parts) == 3 and parts[2] == "matches.json":
             g = games.get(parts[1])
             if not g:
@@ -656,9 +667,176 @@ class Handler(BaseHTTPRequestHandler):
             return self.html(page_player(self.cfg, self.store, game, parts[2], params))
         return self.not_found()
 
+    # ------------------------------------------------------------ 에러리포트
+    def client_ip(self) -> str:
+        """실제 접속 IP. NAS 역방향 프록시(https://akansas.synology.me/ → 이 컨테이너)를 거치면 바로 앞 주소가
+        NAS(사설/루프백)이므로, 그때만 X-Forwarded-For / X-Real-IP 를 믿는다 (밖에서 꾸민 헤더는 무시)."""
+        import ipaddress
+        peer = self.client_address[0]
+        try:
+            trusted = ipaddress.ip_address(peer).is_private or ipaddress.ip_address(peer).is_loopback
+        except ValueError:
+            trusted = False
+        if trusted:
+            fwd = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip() or \
+                  (self.headers.get("X-Real-IP") or "").strip()
+            try:
+                return str(ipaddress.ip_address(fwd))
+            except ValueError:
+                pass
+        return peer
+
+    def _admin_ok(self) -> bool:
+        """HTTP Basic 인증: 아이디는 아무거나, 비밀번호 = ARENA_ADMIN_TOKEN."""
+        want = self.cfg.admin_token
+        auth = self.headers.get("Authorization", "")
+        if want and auth.startswith("Basic "):
+            try:
+                _, _, pw = base64.b64decode(auth[6:]).decode("utf-8").partition(":")
+            except (ValueError, UnicodeDecodeError):
+                return False
+            return hmac.compare_digest(pw.encode(), want.encode())
+        return False
+
+    def _admin_reports(self, rest, params):
+        if not self.cfg.admin_token:
+            return self.not_found()
+        if not self._admin_ok():
+            return self._send(401, "로그인이 필요합니다".encode("utf-8"), "text/plain; charset=utf-8",
+                              {"WWW-Authenticate": 'Basic realm="RTS ARENA reports", charset="UTF-8"'})
+        if not rest:
+            return self.html(page_reports(self.cfg, self.reports.recent()))
+        rid = rest[0]
+        raw = rid.endswith(".json")
+        rec = self.reports.load(rid[:-5] if raw else rid)
+        if not rec:
+            return self.not_found()
+        if len(rest) == 3 and rest[1] == "file" and rest[2].isdigit():      # 첨부 받기
+            got = attachment(rec.get("report", {}), int(rest[2]))
+            if not got:
+                return self.not_found()
+            name, body = got
+            disp = (f'attachment; filename="report-{rec["id"]}-{rest[2]}"; '
+                    f"filename*=UTF-8''{urllib.parse.quote(name)}")
+            return self._send(200, body, "application/octet-stream", {"Content-Disposition": disp})
+        if len(rest) > 1:
+            return self.not_found()
+        if raw:
+            body = json.dumps(rec, ensure_ascii=False, indent=2).encode("utf-8")
+            return self._send(200, body, "application/json; charset=utf-8",
+                              {"Content-Disposition": f'attachment; filename="report-{rec["id"]}.json"'})
+        r = rec.get("report", {})
+        peers = self.reports.same_match(rec["id"], match_key(r))
+        compare = None
+        mine = first_rkr(r)
+        if mine and peers:
+            for p in peers:
+                other = self.reports.load(p["id"])
+                theirs = first_rkr(other.get("report", {})) if other else None
+                if theirs:
+                    try:
+                        compare = (p["id"], compare_rkr(mine, theirs))
+                    except Exception as exc:  # noqa: BLE001 — 깨진 리플레이: 비교만 생략
+                        compare = (p["id"], {"error": str(exc)})
+                    break
+        return self.html(page_report(self.cfg, rec, peers, compare))
+
+    def _post_report(self, n: int):
+        if n <= 0 or n > MAX_REPORT_BYTES:
+            self.close_connection = True
+            return self.json({"ok": False, "message": "리포트 크기가 올바르지 않습니다"}, 413)
+        data = self.rfile.read(n)
+        # 토큰 검사는 ARENA_REPORTS_TOKEN 을 따로 정했을 때만 한다. 리포트는 배포된 exe 누구나 보내는 것이라
+        # exe 에 넣는 토큰은 비밀이 될 수 없고, 토큰이 안 맞는 런처(빌드 때 Secret 없음)에서 리포트가 막히면
+        # 정작 문제를 알 수 없다 → IP 당 시간 한도·크기 한도·보관 한도로 보호한다 (접속자 하트비트와 같은 방식).
+        if self.cfg.reports_token:
+            got = self.headers.get("X-Arena-Token", "")
+            if not hmac.compare_digest(got.encode(), self.cfg.reports_token.encode()):
+                return self.json({"ok": False, "message": "에러리포트 토큰이 맞지 않습니다"}, 401)
+        ip = self.client_ip()
+        if not self.reports.allow(ip):
+            return self.json({"ok": False, "message": "잠시 후 다시 보내 주세요 (전송이 너무 잦습니다)"}, 429)
+        try:
+            report = ReportStore.parse(data)
+            rid = self.reports.save(report, ip)
+        except ReportError as exc:
+            return self.json({"ok": False, "message": str(exc)}, 422)
+        except Exception:  # noqa: BLE001
+            log.exception("에러리포트 저장 실패")
+            return self.json({"ok": False, "message": "서버 오류"}, 500)
+        log.info("report %s from %s (%s %s)", rid, ip, report.get("app"), report.get("app_version"))
+        return self.json({"ok": True, "id": rid})
+
+    def _post_presence(self, n: int):
+        """통합런처 하트비트 → 지금 접속자 수를 바로 돌려준다 (런처는 이 요청 하나로 표시까지 한다)."""
+        if n <= 0 or n > 4096:
+            self.close_connection = True
+            return self.json({"ok": False, "message": "크기가 올바르지 않습니다"}, 413)
+        data = self.rfile.read(n)
+        # 토큰은 요구하지 않는다: 저장하지 않는 익명 숫자뿐이고, 한 IP 당 20명까지만 센다 (Presence).
+        # 토큰 없이 빌드된 통합런처도 접속자를 보이게 하기 위함.
+        try:
+            body = json.loads(data.decode("utf-8"))
+            if not isinstance(body, dict):
+                raise ValueError
+        except (ValueError, UnicodeDecodeError):
+            return self.json({"ok": False, "message": "JSON 이 아닙니다"}, 422)
+        err = self.presence.beat(body, self.client_ip())
+        if err:
+            return self.json({"ok": False, "message": err}, 429 if "제한" in err else 422)
+        return self.json(online.snapshot(self.presence, self.servers, self.chat))
+
+    def _post_chat(self, n: int):
+        """채팅 글 쓰기·접속 알림. 접속자(하트비트를 보낸 익명 설치 ID)만 쓸 수 있다. 응답 = after 뒤의 글."""
+        if n <= 0 or n > 4096:
+            self.close_connection = True
+            return self.json({"ok": False, "message": "크기가 올바르지 않습니다"}, 413)
+        try:
+            body = json.loads(self.rfile.read(n).decode("utf-8"))
+            if not isinstance(body, dict):
+                raise ValueError
+        except (ValueError, UnicodeDecodeError):
+            return self.json({"ok": False, "message": "JSON 이 아닙니다"}, 422)
+        cid = str(body.get("id", "")).lower()
+        if not self.presence.has(cid):
+            return self.json({"ok": False, "message": "접속자 확인이 아직 안 됐습니다. 잠시 뒤에 다시 보내세요"}, 403)
+        if body.get("event") == "enter":
+            self.chat.enter(cid, body.get("nick"), str(body.get("game", "")))
+        else:
+            err = self.chat.post(cid, self.client_ip(), body.get("nick"), body.get("text"))
+            if err:
+                return self.json({"ok": False, "message": err}, 429 if "잠시" in err else 422)
+        return self.json(self.chat.since(body.get("after")))
+
     def do_POST(self):
         u = urllib.parse.urlsplit(self.path)
         parts = [p for p in u.path.split("/") if p]
+        if parts == ["api", "chat"]:
+            try:
+                return self._post_chat(int(self.headers.get("Content-Length", "0") or 0))
+            except ValueError:
+                return self.json({"ok": False, "message": "크기가 올바르지 않습니다"}, 413)
+            except Exception:  # noqa: BLE001
+                log.exception("POST /api/chat 실패")
+                return self.json({"ok": False, "message": "서버 오류"}, 500)
+        if parts == ["api", "presence"]:
+            try:
+                return self._post_presence(int(self.headers.get("Content-Length", "0") or 0))
+            except ValueError:
+                return self.json({"ok": False, "message": "크기가 올바르지 않습니다"}, 413)
+            except Exception:  # noqa: BLE001
+                log.exception("POST /api/presence 실패")
+                return self.json({"ok": False, "message": "서버 오류"}, 500)
+        if parts == ["api", "reports"]:
+            try:
+                n = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                n = 0
+            try:
+                return self._post_report(n)
+            except Exception:  # noqa: BLE001
+                log.exception("POST /api/reports 실패")
+                return self.json({"ok": False, "message": "서버 오류"}, 500)
         try:
             n = int(self.headers.get("Content-Length", "0"))
         except ValueError:
@@ -689,13 +867,114 @@ class Handler(BaseHTTPRequestHandler):
                           "url": f"/{parts[1]}/matches" if res.ok else ""}, code)
 
 
+# ---------------------------------------------------------------- 에러리포트 관리 화면
+def _admin_page(cfg, title: str, body: str) -> str:
+    return f"""<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
+<title>{e(title)} — {e(cfg.site_name)}</title><link rel="stylesheet" href="/static/app.css?v={CSS_VER}">
+<style>.rep td,.rep th{{padding:6px 10px;text-align:left;vertical-align:top}} .rep tr:nth-child(even){{background:rgba(255,255,255,.03)}}
+pre.rpt{{white-space:pre-wrap;word-break:break-all;background:rgba(0,0,0,.25);padding:12px;border-radius:6px;font-size:12px;max-height:600px;overflow:auto}}
+.kv td{{padding:3px 12px 3px 0}} .kv td:first-child{{opacity:.7}}</style></head>
+<body><main style="max-width:1200px;margin:0 auto;padding:24px">{body}</main></body></html>"""
+
+
+def page_reports(cfg, rows: list[dict]) -> str:
+    if not rows:
+        return _admin_page(cfg, "에러리포트", '<h1>에러리포트</h1><div class="empty">아직 받은 리포트가 없습니다.</div>')
+    counts: dict = {}
+    for r in rows:
+        if r.get("match"):
+            counts[r["match"]] = counts.get(r["match"], 0) + 1
+    trs = "".join(
+        f'<tr><td><a href="/admin/reports/{e(r["id"])}">{e(r["id"])}</a></td><td>{e(r["received"])}</td>'
+        f'<td>{e(r["game"])}</td><td>{e(r["app_version"])}</td><td>{e(KINDS.get(r["kind"], r["kind"]))}</td>'
+        f'<td>{e(r["title"])}</td><td>{e(r["description"])}</td>'
+        f'<td>{"📎" + str(r["files"]) if r.get("files") else ""}'
+        f'{" · 같은 경기 " + str(counts[r["match"]]) + "건" if counts.get(r.get("match"), 0) > 1 else ""}</td>'
+        f'<td>{e(r["ip"])}</td></tr>' for r in rows)
+    return _admin_page(cfg, "에러리포트", f"""<h1>에러리포트 <small>최근 {len(rows)}개</small></h1>
+<table class="rep"><tr><th>번호</th><th>받은 시각</th><th>게임</th><th>런처</th><th>종류</th><th>오류</th><th>사용자 설명</th><th>첨부</th><th>IP</th></tr>{trs}</table>""")
+
+
+KINDS = {"desync": "게임 중 튕김·무승부", "join": "방 입장 튕김", "error": "실행 오류", "manual": "직접 보냄", "other": "기타"}
+
+
+def _compare_html(compare) -> str:
+    if not compare:
+        return ""
+    peer, c = compare
+    head = f'<h2>같은 경기 리플레이 비교 (상대 리포트 <a href="/admin/reports/{e(peer)}">{e(peer)}</a>)</h2>'
+    if "error" in c:
+        return head + f'<pre class="rpt">비교 실패: {e(c["error"])}</pre>'
+    side = lambda x: (f'{e(", ".join(x["players"]))} · 기록한 사람 번호 {e(x["local"])} · 시드 {e(x["seed"])} · '
+                      f'마지막 프레임 {e(x["last_frame"])} · 검사값 {e(x["checks"])}개')
+    lines = f"<p>이 리포트: {side(c['a'])}<br>상대 리포트: {side(c['b'])}<br>겹치는 검사 프레임 {c['common']}개</p>"
+    if c["first_diff"] is None:
+        verdict = ("<p><b>검사값이 모두 같습니다</b> — 두 PC 게임 상태가 끝까지 같았습니다 "
+                   "(튕김 원인은 동기화가 아니라 연결·프로그램 쪽).</p>") if c["common"] else "<p>겹치는 검사 프레임이 없습니다.</p>"
+        return head + lines + verdict
+    rows = "".join(
+        f'<tr style="{"" if r["same"] else "color:#ff8a80"}"><td>{r["frame"]}</td><td>{e(r["clock"])}</td>'
+        f'<td>{e(r["a"])}</td><td>{e(r["b"])}</td><td>{"같음" if r["same"] else "다름: " + e(", ".join(r["fields"]))}</td></tr>'
+        for r in c["rows"])
+    return head + lines + (f'<p><b>처음 어긋난 프레임 {c["first_diff"]} (경기 시간 {e(c["first_clock"])})</b> · '
+                           f'마지막으로 같았던 프레임 {e(c["last_same"])} · 값별 처음 어긋난 프레임: '
+                           + e(", ".join(f"{k} {v}" for k, v in c.get("first_by_field", {}).items() if v is not None))
+                           + " (LCG 는 PC 마다 달라도 정상이라 판정에서 뺌)</p>"
+                           '<table class="rep"><tr><th>프레임</th><th>시간</th><th>이 리포트 [rand, LCG, 해시, 유닛 수]</th>'
+                           f'<th>상대</th><th>결과</th></tr>{rows}</table>')
+
+
+def page_report(cfg, rec: dict, peers: list | None = None, compare=None) -> str:
+    r = rec.get("report", {})
+    m = r.get("match") if isinstance(r.get("match"), dict) else {}
+    meta = {"번호": rec.get("id"), "받은 시각": rec.get("received"), "IP": rec.get("ip"),
+            "런처": f'{r.get("app", "")} {r.get("app_version", "")}', "게임": r.get("game", ""),
+            "엔진": r.get("engine_version", ""), "종류": KINDS.get(r.get("kind", ""), r.get("kind", "")),
+            "경기": m.get("label", "") + (f' (키 {m.get("key")})' if m.get("key") else ""), "보낸 시각(PC)": r.get("created", ""),
+            "OS": r.get("os", ""), "exe": r.get("frozen", "")}
+    kv = "".join(f"<tr><td>{e(k)}</td><td>{e(v)}</td></tr>" for k, v in meta.items())
+    err = r.get("error") or {}
+    err_html = ""
+    if err:
+        err_html = (f'<h2>오류: {e(err.get("title", ""))}</h2><pre class="rpt">{e(err.get("message", ""))}</pre>'
+                    + (f'<pre class="rpt">{e(err.get("traceback", ""))}</pre>' if err.get("traceback") else ""))
+    sections = "".join(f'<h2>{e(s.get("name", ""))}</h2><pre class="rpt">{e(s.get("text", ""))}</pre>'
+                       for s in r.get("sections", []) if isinstance(s, dict))
+    desc = (r.get("description") or "").strip()
+    rid = e(rec.get("id"))
+    files = "".join(f'<li><a href="/admin/reports/{rid}/file/{n}">{e(a.get("name", ""))}</a> '
+                    f'({int(a.get("size", 0) or 0):,} 바이트, sha256 {e(str(a.get("sha256", ""))[:16])}…)</li>'
+                    for n, a in enumerate(r.get("attachments") or []) if isinstance(a, dict))
+    files_html = f"<h2>첨부</h2><ul>{files}</ul>" if files else ""
+    peer_html = ""
+    if peers:
+        peer_html = "<h2>같은 경기 다른 리포트</h2><ul>" + "".join(
+            f'<li><a href="/admin/reports/{e(p["id"])}">{e(p["id"])}</a> · {e(p["received"])} · {e(p["ip"])} · '
+            f'{e(p["description"])}</li>' for p in peers) + "</ul>"
+    sections = files_html + peer_html + _compare_html(compare) + sections
+    return _admin_page(cfg, f"리포트 {rec.get('id')}", f"""<p><a href="/admin/reports">← 목록</a> ·
+<a href="/admin/reports/{e(rec.get('id'))}.json">원본 JSON 받기</a></p>
+<h1>리포트 {e(rec.get('id'))}</h1><table class="kv">{kv}</table>
+<h2>사용자 설명</h2><pre class="rpt">{e(desc) or "(없음)"}</pre>{err_html}{sections}""")
+
+
 def make_server(cfg: Config) -> tuple[ThreadingHTTPServer, Store]:
     db = Database(cfg.db_path)
     srcs = {k: RakmuServerSource(f, u) for k, (f, u) in cfg.lobby_sources().items()}
     store = Store(db, cfg.replay_dir, srcs.pop("rakmu"), cfg.match_window_minutes, srcs)
     launcher = LauncherInfo(cfg.rakmu_launcher_version_url, cfg.data_dir / "launcher_latest.json")
     launcher.get()   # 시작하자마자 뒤에서 한 번 받아 둔다
-    handler = type("BoundHandler", (Handler,), {"cfg": cfg, "store": store, "launcher": launcher})
+    reports = ReportStore(cfg.reports_dir, cfg.reports_max_files, cfg.reports_max_mb * 1024 * 1024,
+                          cfg.reports_per_ip_hour)
+    presence = online.Presence(cfg.presence_ttl)
+    servers = online.ServerStatus(cfg.online_sources(), cfg.online_poll_seconds)
+    chat = chatmod.Chat()
+    servers.on_room = chat.room_created
+    servers.start()
+    handler = type("BoundHandler", (Handler,), {"cfg": cfg, "store": store, "launcher": launcher,
+                                                "reports": reports, "presence": presence, "servers": servers,
+                                                "chat": chat})
     httpd = ThreadingHTTPServer((cfg.host, cfg.port), handler)
     return httpd, store
 
