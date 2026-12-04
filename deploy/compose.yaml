@@ -36,6 +36,8 @@ services:
       SAMCHUN_MATCHES_FILE: ${SAMCHUN_MATCHES_FILE:-/mnt/game-servers/samchun-live/data/matches.json}
       # 태조왕건 더미서버(wanggun 스택) 전적 — 같은 볼륨. 서버를 아직 안 올렸으면 '파일 없음' 경고만 남고 사이트는 정상
       WANGGUN_MATCHES_FILE: ${WANGGUN_MATCHES_FILE:-/mnt/game-servers/wanggun-live/data/matches.json}
+      # 임팩트 오브 파워 NAS 서버(iop 스택, 서버 1.3+) 전적 — 같은 볼륨. 서버가 예전 버전이면 '파일 없음' 경고만 남고 사이트는 정상
+      IOP_MATCHES_FILE: ${IOP_MATCHES_FILE:-/mnt/game-servers/iop-live/data/matches.json}
       # 실시간 접속자 (통합런처 상단·게임 아이콘에 표시, deploy/ONLINE.md): 각 게임 서버의 상태 JSON.
       # host.docker.internal = 이 VM (아래 extra_hosts). 새 게임은 <KEY>_ONLINE_URL 한 줄만 더한다.
       RAKMU_ONLINE_URL: ${RAKMU_ONLINE_URL:-http://host.docker.internal:30011/online}        # 라크무 server 0.9025+

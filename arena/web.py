@@ -526,6 +526,13 @@ def page_download(cfg, game, launcher: dict | None = None) -> str:
 <li>맨 위 버전의 <code>launcher.exe</code> 를 받습니다. 이미 설치했다면 런처를 켜기만 해도 자동으로 업데이트됩니다.</li>
 <li>런처 1.3.58 부터 인터넷 대전 리플레이가 이 사이트에 자동으로 올라옵니다.</li>
 </ul></div>"""
+    if game.key == "iop":
+        sections += """<div class="dlbox"><h2 class="dlh">통합런처 (RTS-Arena)</h2>
+<a class="dlbtn" href="https://github.com/japanoxx-afk/rts-arena-launcher/releases/latest" target="_blank" rel="noopener">⬇ RTS-Arena 통합런처 (GitHub 릴리스)</a>
+<ul class="dlnote">
+<li>통합런처에서 임팩트 오브 파워를 설치·실행하면 브레인넷(인터넷 대전) 서버에 바로 접속합니다.</li>
+<li>사람끼리 3분 넘게 한 대전은 게임이 끝나면 1분 안에 이 사이트 전적에 올라옵니다.</li>
+</ul></div>"""
     if game.key == "wanggun":
         sections += f"""<div class="dlbox"><h2 class="dlh">최신 런처</h2>
 <a class="dlbtn" href="{wanggun.RELEASES_URL}" target="_blank" rel="noopener">⬇ 태조왕건 런처 (GitHub 릴리스)</a>

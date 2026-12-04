@@ -230,3 +230,6 @@ python tools/demo_seed.py; $env:ARENA_DATA_DIR="data-demo"; python -m arena
   rtsarena NAS 반영: app/arena 덮어쓰기 + 스택 compose 를 이 저장소 deploy/compose.yaml 로 Update (SAMCHUN_MATCHES_FILE 추가).
 - 2026-11-26: 삼국지천명2 리플레이 업로드 (런처 1.3.58 자동 업로드 + 사이트 해석기). mono 로 런처 모듈을 빌드해 이 사이트에 실제 업로드 시험 통과.
 - 2026-11-28: 태조왕건 추가 (드롭박스). wanggun 더미서버 2.0 에 경기 기록(matches.json)·전적 HTTP·NAS 스택(deploy/) 을 함께 넣음.
+- 2026-12-04: 임팩트 오브 파워 추가 (드롭박스, arena 0.4.0). `arena/games/iop.py` — NAS 서버(rts-arena-launcher `deploy/iop-live` 1.3)가
+  게임의 승·패 보고(kind 13)를 적는 `game-servers/iop-live/data/matches.json` (`IOP_MATCHES_FILE`, compose 기본값) +
+  통합런처 `.ioprep` 업로드(`POST /api/iop/replays`). 종족 이름 대응은 확인 전이라 숨김 (RACES 비움).

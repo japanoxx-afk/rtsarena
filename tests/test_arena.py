@@ -701,3 +701,113 @@ class WanggunTests(unittest.TestCase):
         self.assertEqual(info.map_name, "(4)다리와 다리")
         self.assertEqual(info.end.strftime("%H:%M"), "14:22")
         self.assertFalse(wanggun.is_multiplayer(info))
+
+
+# 임팩트 오브 파워 NAS 서버(iop_nas_server.py 1.3) data/matches.json 과 같은 모양
+IOP_RAW = [
+    {"id": "1796300000-3", "time": "2026-12-04 21:30:00", "started": "2026-12-04 21:00:00", "room": "1:1 초보", "map": "",
+     "players": ["alpha", "bravo"],
+     "results": {"alpha": {"code": 1, "at": "2026-12-04 21:30:00"}, "bravo": {"code": 2, "at": "2026-12-04 21:30:01", "dis": True}}},
+]
+
+
+def make_ioprep(names, recorded_at, ticks, map_path="map\\multi\\Bladdera4.map", mode=2, computers=0, salt=0, watcher=""):
+    """iop 런처 iop_replay.pack 형식의 작은 .ioprep."""
+    import hashlib
+    import struct
+    import zlib
+    from arena.games import iop as I
+    raw = bytearray(I.HEADER)
+    raw[:4] = b"IOPR"
+    struct.pack_into("<8I", raw, 4, 1, mode, 11, 22, 33, 15, 0, 100)
+    kinds = [4] * len(names) + [1] * computers + ([6] if watcher else [])
+    for slot, name in enumerate(list(names) + [""] * computers + ([watcher] if watcher else [])):
+        raw[I.BLOCK + I.B_TYPES + slot] = kinds[slot]
+        raw[I.BLOCK + I.B_RACES + slot] = slot % 3
+        enc = name.encode("cp949")
+        raw[I.BLOCK + I.B_NAMES + slot * I.NAME_LEN:I.BLOCK + I.B_NAMES + slot * I.NAME_LEN + len(enc)] = enc
+    enc = map_path.encode("cp949")
+    raw[I.BLOCK + I.B_MAP:I.BLOCK + I.B_MAP + len(enc)] = enc
+    raw += b"\x02" + bytes([salt]) + bytes(0x6F)
+    raw += b"\x01" + struct.pack("<III", 100 + ticks, 1, 2) + b"\x04" + struct.pack("<I", 100 + ticks)
+    meta = json.dumps({"format": 1, "recorded_at": recorded_at, "mode": mode,
+                       "raw_sha256": hashlib.sha256(raw).hexdigest()}, ensure_ascii=False).encode()
+    z = zlib.compress(bytes(raw))
+    return I.MAGIC + struct.pack("<I", len(meta)) + meta + struct.pack("<I", len(z)) + z + struct.pack("<I", 0)
+
+
+class IopTests(unittest.TestCase):
+    """드롭박스 임팩트 오브 파워: NAS 서버 matches.json → 리더보드·전적기록, 통합런처 .ioprep 업로드."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def store(self, raw=IOP_RAW):
+        db = Database(Path(self.tmp) / "a.sqlite3")
+        self.addCleanup(db.conn.close)
+        return Store(db, Path(self.tmp) / "replays", None, 15, {"iop": FakeSource(raw)})
+
+    def test_registered_and_configured(self):
+        from arena.games import get, iop
+        self.assertTrue(get("iop").ready)
+        self.assertIs(get("iop").module, iop)
+        with mock.patch.dict(os.environ, {"IOP_MATCHES_FILE": "/x/matches.json"}):
+            self.assertEqual(Config().lobby_sources()["iop"], ("/x/matches.json", ""))
+
+    def test_import_and_leaderboard(self):
+        st = self.store()
+        s = st.import_server_records("iop")
+        self.assertEqual((s["created"], s["results"]), (1, 1))
+        lb = {r["name"]: (r["w"], r["l"]) for r in st.leaderboard("iop")}
+        self.assertEqual(lb, {"alpha": (1, 0), "bravo": (0, 1)})
+        from arena import web
+        from arena.games import get
+        html = web.page_matches(Config(), st, get("iop"), {})
+        self.assertIn("1:1 초보", html)
+        self.assertIn("리플레이 없음", html)
+        self.assertIn("자동으로 올립니다", web.page_download(Config(), get("iop")))
+
+    def test_replay_upload_attaches_to_server_match(self):
+        st = self.store()
+        st.import_server_records("iop")
+        a = make_ioprep(["alpha", "bravo"], "2026-12-04T21:29:58", 15 * 1790, watcher="구경꾼")
+        b = make_ioprep(["alpha", "bravo"], "2026-12-04T21:30:03", 15 * 1790, salt=1)
+        r1 = st.ingest("iop", a, "LastReplay.ioprep", "alpha")
+        self.assertEqual((r1.ok, r1.status), (True, "merged"), r1.message)
+        r2 = st.ingest("iop", b, "b.ioprep", "bravo")
+        self.assertEqual((r2.status, r2.match_hash), ("merged", r1.match_hash))
+        self.assertEqual(st.ingest("iop", a, "again.ioprep").status, "duplicate")
+        m = st.match("iop", r1.match_hash)
+        self.assertEqual(len(m["replays"]), 2)
+        self.assertEqual({p["name"]: p["result"] for p in m["players"]}, {"alpha": "win", "bravo": "lose"})   # 관전자는 참가자가 아님
+        self.assertEqual(m["map_name"], "Bladdera4")
+        self.assertEqual(int(m["duration"]), 1790)
+        self.assertEqual(st.match_rows("iop")[0], 1)
+
+    def test_short_match_without_server_result(self):
+        """3분 안 된 경기는 게임이 결과를 보내지 않는다 → 리플레이만으로 새 경기 (결과 미확인)."""
+        st = self.store([])
+        r = st.ingest("iop", make_ioprep(["alpha", "bravo"], "2026-12-04T22:00:00", 15 * 60), "x.ioprep")
+        self.assertEqual(r.status, "created", r.message)
+        self.assertEqual([p["result"] for p in st.match("iop", r.match_hash)["players"]], [None, None])
+
+    def test_rejected(self):
+        st = self.store([])
+        self.assertEqual(st.ingest("iop", b"junk", "x.ioprep").status, "rejected")
+        solo = make_ioprep(["alpha"], "2026-12-04T22:00:00", 900, mode=1, computers=1)
+        self.assertEqual(st.ingest("iop", solo, "s.ioprep").status, "rejected")
+        lan_vs_ai = make_ioprep(["alpha"], "2026-12-04T22:00:00", 900, computers=2)
+        self.assertEqual(st.ingest("iop", lan_vs_ai, "s.ioprep").status, "rejected")
+        broken = bytearray(make_ioprep(["alpha", "bravo"], "2026-12-04T22:00:00", 900))
+        broken[-12] ^= 0xFF
+        self.assertEqual(st.ingest("iop", bytes(broken), "b.ioprep").status, "rejected")
+        from arena.games import iop
+        with self.assertRaises(iop.ReplayError):
+            iop.parse_replay(iop.MAGIC + b"\xff\xff\xff\x7f" + b"{}")
+
+    @unittest.skipUnless(Path("/mnt/user-data/uploads/IOP/Replays/LastReplay.ioprep").is_file(), "실제 .ioprep 없음")
+    def test_real_ioprep_parses(self):
+        from arena.games import iop
+        info = iop.parse_replay(Path("/mnt/user-data/uploads/IOP/Replays/LastReplay.ioprep").read_bytes())
+        self.assertEqual((info.map_name, info.multiplayer, int(info.duration)), ("Bladdera4", False, 32))
+        self.assertFalse(iop.is_multiplayer(info))

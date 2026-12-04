@@ -64,7 +64,7 @@ class Store:
         game = games.get(game_key)
         if not game or not game.ready:
             return UploadResult(False, "rejected", f"지원하지 않는 게임: {game_key}")
-        if game_key in ("samchun", "wanggun"):
+        if game_key in ("samchun", "wanggun", "iop"):
             return self._ingest_by_players(game_key, data, filename, uploader)
         if game_key != "rakmu":
             return UploadResult(False, "rejected", "아직 해석기가 없는 게임입니다")
@@ -162,7 +162,7 @@ class Store:
         return UploadResult(True, status, msg, mhash)
 
     def _ingest_by_players(self, game_key: str, data: bytes, filename: str, uploader: str) -> UploadResult:
-        """삼국지천명2 .screplay · 태조왕건 .wgr: 게임 서버 경기(server_ref)나 같은 사람·시간의 경기에 붙이고,
+        """삼국지천명2 .screplay · 태조왕건 .wgr · 임팩트 오브 파워 .ioprep: 게임 서버 경기(server_ref)나 같은 사람·시간의 경기에 붙이고,
         없으면 새 경기. 승패는 게임 서버 결과만 쓴다 (리플레이에는 승패가 없다).
         같은 경기를 두 사람이 올리면 리플레이 2개로 보관.
         """
