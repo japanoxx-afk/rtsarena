@@ -811,3 +811,28 @@ class IopTests(unittest.TestCase):
         info = iop.parse_replay(Path("/mnt/user-data/uploads/IOP/Replays/LastReplay.ioprep").read_bytes())
         self.assertEqual((info.map_name, info.multiplayer, int(info.duration)), ("Bladdera4", False, 32))
         self.assertFalse(iop.is_multiplayer(info))
+
+
+class MmythTests(unittest.TestCase):
+    """드롭박스 천년의신화: NAS 서버(HQnet 로비) matches.json → 리더보드·전적기록."""
+    RAW = [{"id": "1796400000000", "time": "2026-12-05 02:30:00", "started": "2026-12-05 02:00:00", "room": "신라 vs 백제",
+            "map": "", "players": ["화랑", "계백"],
+            "results": {"화랑": {"code": 1, "at": "x", "score": 12}, "계백": {"code": 2, "at": "x", "score": 4, "dis": True}}}]
+
+    def test_import_pages_and_no_replay_upload(self):
+        from arena import web
+        from arena.games import get, mmyth
+        tmp = tempfile.mkdtemp()
+        db = Database(Path(tmp) / "a.sqlite3")
+        self.addCleanup(db.conn.close)
+        st = Store(db, Path(tmp) / "replays", None, 15, {"mmyth": FakeSource(self.RAW)})
+        self.assertIs(get("mmyth").module, mmyth)
+        s = st.import_server_records("mmyth")
+        self.assertEqual((s["created"], s["results"]), (1, 1))
+        self.assertEqual({r["name"]: (r["w"], r["l"]) for r in st.leaderboard("mmyth")}, {"화랑": (1, 0), "계백": (0, 1)})
+        html = web.page_matches(Config(), st, get("mmyth"), {})
+        self.assertIn("신라 vs 백제", html)
+        self.assertIn("리플레이 미지원", html)
+        self.assertEqual(st.ingest("mmyth", b"x", "a.mythreplay").status, "rejected")
+        with mock.patch.dict(os.environ, {"MMYTH_MATCHES_FILE": "/x/m.json"}):
+            self.assertEqual(Config().lobby_sources()["mmyth"], ("/x/m.json", ""))

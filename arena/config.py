@@ -37,6 +37,9 @@ class Config:
         # 임팩트 오브 파워 NAS 서버(rts-arena-launcher deploy/iop-live 1.3+)의 전적 기록 — 같은 matches.json 형식
         self.iop_matches_file = _env("IOP_MATCHES_FILE")
         self.iop_matches_url = _env("IOP_MATCHES_URL")
+        # 천년의신화 NAS 서버(rts-arena-launcher deploy/mmyth-live)의 전적 기록 — 같은 matches.json 형식
+        self.mmyth_matches_file = _env("MMYTH_MATCHES_FILE")
+        self.mmyth_matches_url = _env("MMYTH_MATCHES_URL")
         # 접속자: 통합런처 하트비트 유효 시간(초), 게임 서버 상태 확인 주기(초)
         self.presence_ttl = int(_env("ARENA_PRESENCE_TTL", "150"))
         self.online_poll_seconds = int(_env("ARENA_ONLINE_POLL_SECONDS", "15"))
@@ -72,7 +75,8 @@ class Config:
         return {"rakmu": (self.rakmu_matches_file, self.rakmu_matches_url),
                 "samchun": (self.samchun_matches_file, self.samchun_matches_url),
                 "wanggun": (self.wanggun_matches_file, self.wanggun_matches_url),
-                "iop": (self.iop_matches_file, self.iop_matches_url)}
+                "iop": (self.iop_matches_file, self.iop_matches_url),
+                "mmyth": (self.mmyth_matches_file, self.mmyth_matches_url)}
 
     @property
     def db_path(self) -> Path:

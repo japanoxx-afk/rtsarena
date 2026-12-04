@@ -7,7 +7,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from types import ModuleType
 
-from . import iop, rakmu, samchun, wanggun
+from . import iop, mmyth, rakmu, samchun, wanggun
 
 
 @dataclass(frozen=True)
@@ -23,6 +23,7 @@ GAMES = [
     Game("samchun", samchun.TITLE, True, samchun),   # 호환 서버 matches.json 만 (리플레이 업로드 없음)
     Game("wanggun", wanggun.TITLE, True, wanggun),   # 더미서버 matches.json + 통합런처 .wgr 업로드
     Game("iop", iop.TITLE, True, iop),               # NAS 서버 1.3 matches.json + 통합런처 .ioprep 업로드
+    Game("mmyth", mmyth.TITLE, True, mmyth),         # NAS 서버(HQnet 로비) matches.json — 리플레이 업로드는 아직 없음
 ]
 BY_KEY = {g.key: g for g in GAMES}
 DEFAULT = "rakmu"
