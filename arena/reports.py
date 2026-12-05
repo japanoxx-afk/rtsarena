@@ -30,7 +30,7 @@ MAX_FIELD_CHARS = 2_000_000                 # 텍스트 필드 하나 한도
 REQUIRED = ("app", "app_version", "created")
 ID_RE = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}")
 SHARE_RE = re.compile(r"[A-Za-z0-9_-]{20,64}")
-SHARE_DAYS = 30
+SHARE_DAYS = 3
 
 
 class ReportError(ValueError):
