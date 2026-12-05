@@ -54,7 +54,6 @@ class ChatTests(unittest.TestCase):
     def test_post_limits_and_since(self):
         c = chatmod.Chat(keep=5)
         self.assertIsNone(c.post(ID1, "1.1.1.1", "  용감한\n호랑이  ", "안녕\x00하세요\n", now=100))
-        self.assertTrue(c.post(ID1, "1.1.1.1", "n", "또", now=100.5))             # 너무 빠름
         self.assertTrue(c.post(ID1, "1.1.1.1", "n", "   ", now=105))              # 빈 글
         self.assertIsNone(c.post(ID2, "1.1.1.1", "", "x" * 500, now=101))
         rows = c.since(0)["messages"]
@@ -62,11 +61,10 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(c.since(1)["messages"], rows[1:])
         self.assertEqual(len(c.since(None)["messages"]), 2)
         self.assertEqual(len(c.since(99)["messages"]), 2)                         # 서버가 다시 시작한 경우
-        for i in range(chatmod.PER_MINUTE):
-            c.post("c" * 32, "9.9.9.9", "n", f"m{i}", now=200 + i * 2)
-        self.assertTrue(c.post("c" * 32, "9.9.9.9", "n", "많다", now=200 + chatmod.PER_MINUTE * 2))
+        for i in range(50):                                                      # 도배 제한 없음 (0.8.1)
+            self.assertIsNone(c.post("c" * 32, "9.9.9.9", "n", f"m{i}", now=200))
         self.assertEqual(len(c.since(0)["messages"]), 5)                          # 최근 것만
-        self.assertEqual(c.last, 2 + chatmod.PER_MINUTE)
+        self.assertEqual(c.last, 2 + 50)
 
     def test_enter_and_room_notices(self):
         c = chatmod.Chat()
@@ -180,11 +178,11 @@ class OnlineApiTests(unittest.TestCase):
         self.assertEqual(got["messages"][0]["kind"], "enter")
         code, got = self.chat({"id": ID1, "nick": "용감한 곰", "text": "안녕하세요", "after": got["last"]})
         self.assertEqual((code, [m["text"] for m in got["messages"]]), (200, ["안녕하세요"]))
-        self.assertEqual(self.chat({"id": ID1, "nick": "용감한 곰", "text": "바로 또"})[0], 429)
+        self.assertEqual(self.chat({"id": ID1, "nick": "용감한 곰", "text": "바로 또"})[0], 200)       # 도배 제한 없음
         with urllib.request.urlopen(self.url + "/api/chat?after=0", timeout=5) as r:
             data = json.loads(r.read())
-        self.assertEqual((data["last"], len(data["messages"]), data["room"]), (2, 2, got["room"]))
-        self.assertEqual(self.post({"id": ID1})[1]["chat"], {"room": got["room"], "last": 2})
+        self.assertEqual((data["last"], len(data["messages"]), data["room"]), (3, 3, got["room"]))
+        self.assertEqual(self.post({"id": ID1})[1]["chat"], {"room": got["room"], "last": 3})
 
     def test_chat_lists_who_is_online(self):
         """채팅 응답의 users = 지금 통합런처를 켜 둔 사람들의 닉네임 (설치 ID·IP 는 없음)."""

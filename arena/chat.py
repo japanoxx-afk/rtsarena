@@ -18,9 +18,7 @@ from collections import deque
 KEEP = 200
 MAX_TEXT = 200
 MAX_NICK = 16
-MIN_GAP = 1.0                # 한 사람이 연달아 쓸 수 있는 간격(초)
-PER_MINUTE = 15              # 한 사람 1분 글 수
-PER_MINUTE_IP = 40           # 한 IP 1분 글 수
+# 도배 제한(간격·1분 글 수)은 0.8.1 에서 없앴다 (2026-12-06 운영자 지시).
 ENTER_GAP = 300.0
 
 # 통합런처 게임 ID · 사이트 게임 키 → 이름
@@ -43,17 +41,11 @@ class Chat:
         self._lock = threading.Lock()
         self._messages: deque = deque(maxlen=keep)
         self._n = 0
-        self._by_id: dict[str, list] = {}        # 설치 ID -> 최근 글 시각
-        self._by_ip: dict[str, list] = {}
         self._entered: dict[tuple, float] = {}   # (ID, 게임) -> 마지막 접속 알림 시각
 
     def _add(self, kind, nick, text, game, now):
         self._n += 1
         self._messages.append({"n": self._n, "t": int(now), "kind": kind, "nick": nick, "text": text, "game": game})
-
-    @staticmethod
-    def _recent(times: list, now: float) -> list:
-        return [t for t in times if now - t < 60]
 
     def post(self, cid: str, ip: str, nick, text, now: float | None = None) -> str | None:
         """대화 글. 문제가 있으면 오류 문구."""
@@ -62,18 +54,7 @@ class Chat:
         if not text:
             return "내용이 없습니다"
         with self._lock:
-            mine = self._by_id[cid] = self._recent(self._by_id.get(cid, []), now)
-            same_ip = self._by_ip[ip] = self._recent(self._by_ip.get(ip, []), now)
-            if mine and now - mine[-1] < MIN_GAP:
-                return "너무 빨리 보냈습니다. 잠시 뒤에 다시 보내세요"
-            if len(mine) >= PER_MINUTE or len(same_ip) >= PER_MINUTE_IP:
-                return "글을 너무 많이 보냈습니다. 잠시 뒤에 다시 보내세요"
-            mine.append(now)
-            same_ip.append(now)
             self._add("chat", nick, text, "", now)
-            if len(self._by_id) > 5000:
-                self._by_id = {k: v for k, v in self._by_id.items() if self._recent(v, now)}
-                self._by_ip = {k: v for k, v in self._by_ip.items() if self._recent(v, now)}
         return None
 
     def enter(self, cid: str, nick, game: str, now: float | None = None) -> bool:
