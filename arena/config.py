@@ -20,6 +20,9 @@ class Config:
         self.reports_token = _env("ARENA_REPORTS_TOKEN")
         # 에러리포트 관리 화면(/admin/reports) 비밀번호. 비워 두면 관리 화면이 꺼진다(404). 리포트 받기는 계속된다.
         self.admin_token = _env("ARENA_ADMIN_TOKEN")
+        # 통합런처 설치 프로그램 사본 /download/arena/v<버전>/RTS-Arena-Setup.exe (arena/mirror.py). 0 이면 끔.
+        self.arena_mirror = _env("ARENA_MIRROR", "1") not in ("0", "false", "no", "")
+        self.arena_mirror_seconds = int(_env("ARENA_MIRROR_SECONDS", "600"))
         # 에러리포트 보관 한도: 개수, 용량(MB), 같은 IP 에서 시간당 최대 개수
         self.reports_max_files = int(_env("ARENA_REPORTS_MAX_FILES", "2000"))
         self.reports_max_mb = int(_env("ARENA_REPORTS_MAX_MB", "500"))

@@ -56,3 +56,10 @@ DSM 역방향 프록시가 `X-Forwarded-For` 를 넘기지 않으면 모든 사�
 | `ARENA_REPORTS_MAX_FILES` | 2000 | 보관 개수 |
 | `ARENA_REPORTS_MAX_MB` | 500 | 보관 용량(MB) |
 | `ARENA_REPORTS_PER_IP_HOUR` | 20 | 같은 IP 시간당 최대 리포트 |
+
+## 통합런처 설치 프로그램 사본 (0.7.1)
+
+`/download/arena/v<버전>/RTS-Arena-Setup.exe` — 옛 통합런처(1.0.31 까지)는 일부 PC 에서 GitHub 내려받기 인증서를 확인하지 못해
+자체 업데이트가 `CERTIFICATE_VERIFY_FAILED` 로 멈춘다. 같은 PC 에서 이 사이트는 붙으므로 NAS 가 arena.json 의 최신 설치 프로그램을
+10분마다 확인해 GitHub 에서 받아 두고(크기·SHA-256 확인) 같은 파일을 내준다 (`arena/mirror.py`, 이어받기 지원, 최근 3개 보관 = `data/mirror/`).
+`/healthz` 의 `mirror` 에 상태. 끄기: `ARENA_MIRROR=0`. 통합런처 arena.json 의 `arena_url` 이 이 주소를 가리키게 하는 것은 런처 저장소에서 한다.

@@ -21,6 +21,7 @@ from .db import Database
 from .games import rakmu, wanggun
 from .launcher_info import LauncherInfo
 from .rakmu_server import RakmuServerSource
+from . import mirror as mirror_mod
 from .reports import (MAX_REPORT_BYTES, ReportError, ReportStore, attachment, compare_rkr, first_rkr, match_key,
                       report_text)
 from .store import Store
@@ -561,6 +562,7 @@ def page_not_ready(cfg, game) -> str:
 
 # ---------------------------------------------------------------- 요청 처리
 class Handler(BaseHTTPRequestHandler):
+    mirror = None
     server_version = "RtsArena/1.0"
     timeout = 30          # 느리거나 멈춘 연결이 스레드를 계속 붙잡지 않게
     cfg: Config
@@ -610,6 +612,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.redirect(f"/{games.DEFAULT}/matches")
         if parts[0] == "admin" and len(parts) >= 2 and parts[1] == "reports":
             return self._admin_reports(parts[2:], params)
+        if parts[0] == "download" and len(parts) == 4 and parts[1] == "arena" and parts[3] == "RTS-Arena-Setup.exe" \
+                and parts[2].startswith("v"):
+            return self._mirror(parts[2][1:])
         if parts[0] == "r" and len(parts) == 3:
             return self._shared_report(parts[1], parts[2])
         if parts[0] == "healthz":
@@ -618,7 +623,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.store.db.one("SELECT 1")
             except Exception as e:  # noqa: BLE001
                 return self.json({"ok": False, "error": str(e)}, 503)
-            return self.json({"ok": True, "sync": SYNC_STATUS})
+            return self.json({"ok": True, "sync": SYNC_STATUS,
+                              "mirror": self.mirror.status if self.mirror is not None else None})
         if parts[0] == "static" and 2 <= len(parts) <= 4 and all(re.fullmatch(r"[\w-][\w.-]*", x) for x in parts[1:]):
             f = STATIC.joinpath(*parts[1:])
             if f.is_file():
@@ -753,6 +759,18 @@ class Handler(BaseHTTPRequestHandler):
         proto = self.headers.get("X-Forwarded-Proto") or ("http" if host.split(":")[0] in ("localhost", "127.0.0.1") else "https")
         share = f"{proto}://{host}/r/{rec['id']}/{self.reports.share_key(rec['id'])}" if host else f"/r/{rec['id']}/{self.reports.share_key(rec['id'])}"
         return self.html(page_report(self.cfg, rec, peers, compare, share))
+
+    def _mirror(self, ver: str):
+        """통합런처 설치 프로그램 사본 (옛 런처가 GitHub 인증서를 확인하지 못하는 PC 용) — arena/mirror.py."""
+        if self.mirror is None:
+            return self.not_found()
+        path = self.mirror.request(ver)
+        if path is None:
+            if not mirror_mod.VERSION_RE.fullmatch(ver):
+                return self.not_found()
+            return self._send(503, "설치 프로그램을 준비하고 있습니다. 1~2분 뒤 다시 시도하세요.".encode("utf-8"),
+                              "text/plain; charset=utf-8", {"Retry-After": "60"})
+        return mirror_mod.send_file(self, path, "RTS-Arena-Setup.exe")
 
     def _shared_report(self, rid: str, key: str):
         """분석 링크: 열쇠가 맞으면 로그인 없이 리포트 글. 틀리면 그냥 404 (번호가 있는지도 알려 주지 않는다)."""
@@ -1000,10 +1018,14 @@ def make_server(cfg: Config) -> tuple[ThreadingHTTPServer, Store]:
     servers = online.ServerStatus(cfg.online_sources(), cfg.online_poll_seconds)
     chat = chatmod.Chat()
     servers.on_room = chat.room_created
+    mirror = None
+    if cfg.arena_mirror:
+        mirror = mirror_mod.Mirror(cfg.data_dir / "mirror", interval=cfg.arena_mirror_seconds)
+        mirror.start()
     servers.start()
     handler = type("BoundHandler", (Handler,), {"cfg": cfg, "store": store, "launcher": launcher,
                                                 "reports": reports, "presence": presence, "servers": servers,
-                                                "chat": chat})
+                                                "chat": chat, "mirror": mirror})
     httpd = ThreadingHTTPServer((cfg.host, cfg.port), handler)
     return httpd, store
 
