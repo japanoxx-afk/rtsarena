@@ -203,3 +203,18 @@ class OnlineApiTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OnlineSourceDefaultsTest(unittest.TestCase):
+    def test_games_missing_from_an_old_stack_use_the_same_host(self):
+        """옛 스택에 MMYTH_ONLINE_URL 이 없어도 다른 게임과 같은 호스트의 기본 포트로 채운다 (빈 값이면 끈 것)."""
+        from unittest import mock
+        from arena.config import Config
+        env = {"RAKMU_ONLINE_URL": "http://host.docker.internal:30011/online",
+               "IOP_ONLINE_URL": "http://host.docker.internal:6308/healthz"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            self.assertEqual(Config().online_sources()["mmyth"], "http://host.docker.internal:6113/healthz")
+        with mock.patch.dict(os.environ, {**env, "MMYTH_ONLINE_URL": ""}, clear=True):
+            self.assertNotIn("mmyth", Config().online_sources())
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(Config().online_sources(), {})

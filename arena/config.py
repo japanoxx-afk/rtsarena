@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import urllib.parse
 from pathlib import Path
 
 
@@ -68,7 +69,18 @@ class Config:
                 key = name[:-len("_ONLINE_URL")].lower()
                 if key.isidentifier():
                     out[key] = value.strip()
+        # 나중에 더한 게임은 옛 스택 설정(Portainer 에 붙여 둔 compose)에 변수가 없을 수 있다 → 다른 게임 서버와 같은
+        # 호스트의 기본 포트로 채운다 (2026-12-05: 스택에 MMYTH_ONLINE_URL 이 없어 천년의신화 접속자가 '?' 로 보였다).
+        # 변수를 비워 두면(빈 값) 그 게임은 끈 것으로 본다.
+        hosts = [urllib.parse.urlsplit(u).hostname for u in out.values()]
+        host = next((h for h in hosts if h), None)
+        if host:
+            for key, tail in self.DEFAULT_ONLINE.items():
+                if key not in out and f"{key.upper()}_ONLINE_URL" not in os.environ:
+                    out[key] = f"http://{host}{tail}"
         return out
+
+    DEFAULT_ONLINE = {"iop": ":6308/healthz", "mmyth": ":6113/healthz"}
 
     def install_url(self, game_key: str) -> str:
         return self.rakmu_install_url if game_key == "rakmu" else ""
