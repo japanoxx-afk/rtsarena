@@ -5,7 +5,8 @@
 - 알림 글 kind:
     enter  통합런처에서 게임을 멀티(배틀넷)로 실행함 — 런처가 알림 (같은 사람·같은 게임은 ENTER_GAP 초에 한 번)
     room   게임 서버의 방 수가 늘어남 — online.ServerStatus 가 게임 서버 상태 JSON 의 rooms 로 알아냄
-- 응답: {"ok": true, "room": "<시작 시각>", "last": N, "messages": [{"n","t","kind","nick","text","game"}]}
+- 응답: {"ok": true, "room": "<시작 시각>", "last": N, "messages": [{"n","t","kind","nick","text","game"}],
+         "users": [접속 중인 사람들의 닉네임]}   (users 는 web.py 가 online.Presence.nicks() 로 붙인다 — 0.6.0)
 """
 from __future__ import annotations
 
@@ -24,7 +25,7 @@ ENTER_GAP = 300.0
 
 # 통합런처 게임 ID · 사이트 게임 키 → 이름
 GAME_NAMES = {"rhakmu": "라크무", "rakmu": "라크무", "wanggeon": "태조왕건", "wanggun": "태조왕건",
-              "cheonmyeong2": "삼국지천명2", "samchun": "삼국지천명2", "iop": "임팩트 오브 파워"}
+              "cheonmyeong2": "삼국지천명2", "samchun": "삼국지천명2", "iop": "임팩트 오브 파워", "mmyth": "천년의신화"}
 _CTRL = re.compile(r"[\x00-\x1f\x7f​-‏ - ﻿]+")
 
 

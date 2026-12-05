@@ -186,6 +186,20 @@ class OnlineApiTests(unittest.TestCase):
         self.assertEqual((data["last"], len(data["messages"]), data["room"]), (2, 2, got["room"]))
         self.assertEqual(self.post({"id": ID1})[1]["chat"], {"room": got["room"], "last": 2})
 
+    def test_chat_lists_who_is_online(self):
+        """채팅 응답의 users = 지금 통합런처를 켜 둔 사람들의 닉네임 (설치 ID·IP 는 없음)."""
+        self.post({"id": ID1, "game": "mmyth", "nick": "  천년의\n신화  "})
+        self.post({"id": ID2, "nick": "가" * 30})
+        self.post({"id": "c" * 32})                                    # 닉네임을 보내지 않는 옛 런처
+        with urllib.request.urlopen(self.url + "/api/chat", timeout=5) as r:
+            data = json.loads(r.read())
+        self.assertEqual(data["users"], ["가" * 16, "천년의 신화", "이름 없음 1명"])
+        self.assertNotIn(ID1, json.dumps(data))
+        self.post({"id": ID1, "nick": "새 이름"})                      # 닉네임을 바꾸면 다음 하트비트부터
+        self.post({"id": ID2, "leave": True})
+        code, got = self.chat({"id": ID1, "nick": "새 이름", "text": "안녕"})
+        self.assertEqual((code, got["users"]), (200, ["새 이름", "이름 없음 1명"]))
+
 
 if __name__ == "__main__":
     unittest.main()

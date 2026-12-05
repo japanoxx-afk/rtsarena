@@ -1,7 +1,8 @@
 """실시간 접속자 — 통합런처(RTS-Arena)를 켜 둔 사람 수 + 게임별 프리서버 접속자 수.
 
 통합런처 접속자 (Presence)
-    통합런처가 POST /api/presence 로 30초마다 '살아 있음'을 알린다 (익명 설치 ID, 보고 있는 게임, 실행 중인 게임).
+    통합런처가 POST /api/presence 로 30초마다 '살아 있음'을 알린다 (익명 설치 ID, 보고 있는 게임, 실행 중인 게임,
+    채팅 닉네임 — 0.6.0, 채팅 창의 접속자 목록용. /api/chat 응답의 "users").
     최근 TTL 초 안에 알린 ID 수 = 지금 통합런처를 켜 둔 사람. 메모리에만 두고 저장하지 않는다.
 
 게임 서버 접속자 (ServerStatus)
@@ -29,6 +30,12 @@ ID_RE = re.compile(r"[0-9a-f]{16,64}")
 GAME_RE = re.compile(r"[a-z0-9_-]{1,32}")
 MAX_IDS = 20000              # 메모리 보호
 MAX_IDS_PER_IP = 20          # 한 IP 에서 만들 수 있는 접속자 수 (PC방·공유기 뒤 여러 명 고려)
+MAX_NICK, MAX_NICKS = 16, 500
+_CTRL = re.compile(r"[\x00-\x1f\x7f\u200b-\u200f\u2028-\u202f\ufeff]+")
+
+
+def clean_nick(text) -> str:
+    return re.sub(r"\s+", " ", _CTRL.sub(" ", str(text or ""))).strip()[:MAX_NICK]
 
 
 class Presence:
@@ -59,7 +66,7 @@ class Presence:
             game = str(body.get("game", ""))
             playing = body.get("playing") or []
             self._seen[cid] = {
-                "t": now, "ip": ip,
+                "t": now, "ip": ip, "nick": clean_nick(body.get("nick")),
                 "game": game if GAME_RE.fullmatch(game) else "",
                 "playing": [g for g in playing if isinstance(g, str) and GAME_RE.fullmatch(g)][:8]
                 if isinstance(playing, list) else [],
@@ -72,6 +79,17 @@ class Presence:
         with self._lock:
             v = self._seen.get(str(cid).lower())
             return bool(v) and now - v["t"] <= self.ttl
+
+    def nicks(self, now: float | None = None, limit: int = MAX_NICKS) -> list:
+        """지금 통합런처를 켜 둔 사람들의 채팅 닉네임 (가나다순). 닉네임을 보내지 않는 옛 런처는 '이름 없음' 으로 센다.
+        닉네임은 런처가 만든 별명(계정 아님)이고, 설치 ID·IP 는 내보내지 않는다."""
+        now = time.time() if now is None else now
+        with self._lock:
+            self._expire(now)
+            rows = [v.get("nick") or "" for v in self._seen.values()]
+        named = sorted(n for n in rows if n)
+        unnamed = len(rows) - len(named)
+        return named[:limit] + ([f"이름 없음 {unnamed}명"] if unnamed else [])
 
     def counts(self, now: float | None = None) -> dict:
         now = time.time() if now is None else now

@@ -5,7 +5,7 @@
 
 | 경로 | 하는 일 |
 |---|---|
-| `POST /api/presence` | 통합런처가 30초마다 보내는 하트비트 `{id(익명 설치 ID), game, playing, version}` → 바로 아래 접속자 JSON 을 돌려줌. 토큰 필요 없음 (저장하지 않는 익명 숫자, IP 하나당 20명까지만 셈). 종료할 때 `{"id", "leave": true}` |
+| `POST /api/presence` | 통합런처가 30초마다 보내는 하트비트 `{id(익명 설치 ID), game, playing, version, nick(채팅 닉네임 — 0.6.0, `/api/chat` 응답 `users` = 접속자 닉네임 목록)}` → 바로 아래 접속자 JSON 을 돌려줌. 토큰 필요 없음 (저장하지 않는 익명 숫자, IP 하나당 20명까지만 셈). 종료할 때 `{"id", "leave": true}` |
 | `GET /api/online` | 접속자 JSON (토큰 없이 읽기 가능) |
 
 ```json

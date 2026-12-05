@@ -633,7 +633,7 @@ class Handler(BaseHTTPRequestHandler):
             disp = f"attachment; filename=\"replay{Path(fname).suffix}\"; filename*=UTF-8''{q(fname)}"
             return self._send(200, path.read_bytes(), "application/octet-stream", {"Content-Disposition": disp})
         if parts == ["api", "chat"]:
-            return self._send(200, json.dumps(self.chat.since(params.get("after")), ensure_ascii=False).encode(),
+            return self._send(200, json.dumps(self._chat_reply(params.get("after")), ensure_ascii=False).encode(),
                               "application/json; charset=utf-8", {"Cache-Control": "no-store"})
         if parts == ["api", "online"]:
             return self._send(200, json.dumps(online.snapshot(self.presence, self.servers, self.chat), ensure_ascii=False).encode(),
@@ -813,7 +813,11 @@ class Handler(BaseHTTPRequestHandler):
             err = self.chat.post(cid, self.client_ip(), body.get("nick"), body.get("text"))
             if err:
                 return self.json({"ok": False, "message": err}, 429 if "잠시" in err else 422)
-        return self.json(self.chat.since(body.get("after")))
+        return self.json(self._chat_reply(body.get("after")))
+
+    def _chat_reply(self, after) -> dict:
+        """after 뒤의 글 + 지금 접속 중인 사람들의 닉네임 (채팅 창의 접속자 목록)."""
+        return {**self.chat.since(after), "users": self.presence.nicks()}
 
     def do_POST(self):
         u = urllib.parse.urlsplit(self.path)
