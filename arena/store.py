@@ -64,7 +64,7 @@ class Store:
         game = games.get(game_key)
         if not game or not game.ready:
             return UploadResult(False, "rejected", f"지원하지 않는 게임: {game_key}")
-        if game_key in ("samchun", "wanggun", "iop"):
+        if game_key in ("samchun", "wanggun", "iop", "mmyth"):
             return self._ingest_by_players(game_key, data, filename, uploader)
         if game_key != "rakmu":
             return UploadResult(False, "rejected", "아직 해석기가 없는 게임입니다")
