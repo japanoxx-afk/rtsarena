@@ -89,6 +89,43 @@ class ReportApiTests(_Server):
         self.assertEqual(json.loads(raw)["report"]["engine_version"], "0.9115")
         self.assertEqual(self.get("/admin/reports/../../etc", "admin-pw")[0], 404)
 
+    def test_share_link_without_login(self):
+        """분석 링크: 로그인 없이 글로 읽히고, 열쇠가 틀리거나 오래되면 404. 보낸 PC 의 IP 는 넣지 않는다."""
+        code, res = self.post(json.dumps(REPORT, ensure_ascii=False).encode("utf-8"))
+        rid, share = res["id"], res["share"]
+        self.assertTrue(share.startswith(f"/r/{rid}/"))
+        code, text = self.get(share)
+        self.assertEqual(code, 200)
+        self.assertIn(f"에러리포트 {rid}", text)
+        self.assertIn("멀티 누르면 멈춰요", text)
+        self.assertIn("## 라크무 진단 리포트", text)
+        self.assertIn("Traceback ...", text)
+        self.assertNotIn("127.0.0.1", text)
+        key = share.rsplit("/", 1)[1]
+        self.assertEqual(self.get(f"/r/{rid}/{'x' * len(key)}")[0], 404)          # 틀린 열쇠
+        self.assertEqual(self.get(f"/r/{rid}/short")[0], 404)
+        self.assertEqual(self.get(f"/r/20990101-000000-abcdef/{key}")[0], 404)   # 없는 번호
+        code, html = self.get(f"/admin/reports/{rid}", "admin-pw")              # 관리 화면에도 같은 링크
+        self.assertIn(share, html)
+        from arena.reports import SHARE_DAYS, ReportStore
+        import datetime as dt
+        store = ReportStore(Path(self.tmp, "reports"))
+        later = dt.datetime.now() + dt.timedelta(days=SHARE_DAYS + 1)
+        self.assertIsNone(store.load_shared(rid, key, now=later))                # 기한 지남
+        self.assertIsNotNone(store.load_shared(rid, key))
+
+    def test_old_report_gets_a_key_when_admin_opens_it(self):
+        from arena.reports import ReportStore
+        store = ReportStore(Path(self.tmp, "reports"))
+        rid = store.save(dict(REPORT), "1.2.3.4")
+        rec = store.load(rid)
+        rec.pop("share")
+        store._write(rec)                                                         # 열쇠가 없던 옛 리포트
+        code, html = self.get(f"/admin/reports/{rid}", "admin-pw")
+        key = store.load(rid)["share"]
+        self.assertIn(f"/r/{rid}/{key}", html)
+        self.assertEqual(self.get(f"/r/{rid}/{key}")[0], 200)
+
     def test_rejections(self):
         self.assertEqual(self.post(json.dumps(REPORT).encode(), token="")[0], 200)   # 토큰 없는 런처도 받음
         self.assertEqual(self.post(b"not json")[0], 422)

@@ -21,7 +21,8 @@ from .db import Database
 from .games import rakmu, wanggun
 from .launcher_info import LauncherInfo
 from .rakmu_server import RakmuServerSource
-from .reports import MAX_REPORT_BYTES, ReportError, ReportStore, attachment, compare_rkr, first_rkr, match_key
+from .reports import (MAX_REPORT_BYTES, ReportError, ReportStore, attachment, compare_rkr, first_rkr, match_key,
+                      report_text)
 from .store import Store
 
 log = logging.getLogger("arena.web")
@@ -609,6 +610,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.redirect(f"/{games.DEFAULT}/matches")
         if parts[0] == "admin" and len(parts) >= 2 and parts[1] == "reports":
             return self._admin_reports(parts[2:], params)
+        if parts[0] == "r" and len(parts) == 3:
+            return self._shared_report(parts[1], parts[2])
         if parts[0] == "healthz":
             # DB 가 실제로 응답해야 healthy (멈추면 Portainer 에서 unhealthy 로 보인다)
             try:
@@ -746,7 +749,20 @@ class Handler(BaseHTTPRequestHandler):
                     except Exception as exc:  # noqa: BLE001 — 깨진 리플레이: 비교만 생략
                         compare = (p["id"], {"error": str(exc)})
                     break
-        return self.html(page_report(self.cfg, rec, peers, compare))
+        host = self.headers.get("Host", "")
+        proto = self.headers.get("X-Forwarded-Proto") or ("http" if host.split(":")[0] in ("localhost", "127.0.0.1") else "https")
+        share = f"{proto}://{host}/r/{rec['id']}/{self.reports.share_key(rec['id'])}" if host else f"/r/{rec['id']}/{self.reports.share_key(rec['id'])}"
+        return self.html(page_report(self.cfg, rec, peers, compare, share))
+
+    def _shared_report(self, rid: str, key: str):
+        """분석 링크: 열쇠가 맞으면 로그인 없이 리포트 글. 틀리면 그냥 404 (번호가 있는지도 알려 주지 않는다)."""
+        rec = self.reports.load_shared(rid, key)
+        if not rec:
+            return self.not_found()
+        peers = self.reports.same_match(rec["id"], match_key(rec.get("report", {})))
+        return self._send(200, report_text(rec, peers).encode("utf-8"), "text/plain; charset=utf-8",
+                          {"X-Robots-Tag": "noindex, nofollow", "Cache-Control": "no-store",
+                           "Referrer-Policy": "no-referrer"})
 
     def _post_report(self, n: int):
         if n <= 0 or n > MAX_REPORT_BYTES:
@@ -772,7 +788,8 @@ class Handler(BaseHTTPRequestHandler):
             log.exception("에러리포트 저장 실패")
             return self.json({"ok": False, "message": "서버 오류"}, 500)
         log.info("report %s from %s (%s %s)", rid, ip, report.get("app"), report.get("app_version"))
-        return self.json({"ok": True, "id": rid})
+        key = self.reports.share_key(rid)
+        return self.json({"ok": True, "id": rid, "share": f"/r/{rid}/{key}"})   # 런처가 리포트 주소에 붙인다
 
     def _post_presence(self, n: int):
         """통합런처 하트비트 → 지금 접속자 수를 바로 돌려준다 (런처는 이 요청 하나로 표시까지 한다)."""
@@ -936,7 +953,7 @@ def _compare_html(compare) -> str:
                            f'<th>상대</th><th>결과</th></tr>{rows}</table>')
 
 
-def page_report(cfg, rec: dict, peers: list | None = None, compare=None) -> str:
+def page_report(cfg, rec: dict, peers: list | None = None, compare=None, share: str = "") -> str:
     r = rec.get("report", {})
     m = r.get("match") if isinstance(r.get("match"), dict) else {}
     meta = {"번호": rec.get("id"), "받은 시각": rec.get("received"), "IP": rec.get("ip"),
@@ -965,7 +982,8 @@ def page_report(cfg, rec: dict, peers: list | None = None, compare=None) -> str:
             f'{e(p["description"])}</li>' for p in peers) + "</ul>"
     sections = files_html + peer_html + _compare_html(compare) + sections
     return _admin_page(cfg, f"리포트 {rec.get('id')}", f"""<p><a href="/admin/reports">← 목록</a> ·
-<a href="/admin/reports/{e(rec.get('id'))}.json">원본 JSON 받기</a></p>
+<a href="/admin/reports/{e(rec.get('id'))}.json">원본 JSON 받기</a>
+{f'· 분석 링크 (로그인 없이 글로 보기 — Claude 등에 건넬 때): <a href="{e(share)}">{e(share)}</a>' if share else ''}</p>
 <h1>리포트 {e(rec.get('id'))}</h1><table class="kv">{kv}</table>
 <h2>사용자 설명</h2><pre class="rpt">{e(desc) or "(없음)"}</pre>{err_html}{sections}""")
 

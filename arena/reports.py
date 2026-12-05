@@ -6,6 +6,9 @@
 - /admin/reports 에서 목록·내용을 본다 (ARENA_ADMIN_TOKEN 으로 HTTP Basic 인증, 비우면 관리 화면 꺼짐).
 - 리포트에 최근 경기 리플레이가 첨부(attachments: name·size·sha256·data=base64)되고 경기 키(match.key)가 있으면
   같은 경기를 한 다른 사람의 리포트와 묶고, 라크무 .rkr 둘의 동기화 검사값(chk)을 비교해 처음 어긋난 프레임을 보여 준다.
+- **분석 링크** /r/<번호>/<열쇠>: 리포트마다 추측할 수 없는 열쇠(share)를 만들어, 로그인 없이 리포트 글(text/plain)을 볼 수 있게 한다.
+  보낸 사람·관리자가 그 링크를 Claude 같은 분석 도구에 건네면 관리자 비밀번호를 주지 않고도 읽힌다. SHARE_DAYS 일 뒤 막힌다.
+  보낸 PC 의 IP(레코드 ip)·첨부 원본은 넣지 않는다 (진단 글 안의 게임 접속 주소는 분석에 필요해 그대로).
 """
 from __future__ import annotations
 
@@ -26,6 +29,8 @@ MAX_REPORT_BYTES = 4 * 1024 * 1024          # 요청 본문 한도
 MAX_FIELD_CHARS = 2_000_000                 # 텍스트 필드 하나 한도
 REQUIRED = ("app", "app_version", "created")
 ID_RE = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}")
+SHARE_RE = re.compile(r"[A-Za-z0-9_-]{20,64}")
+SHARE_DAYS = 30
 
 
 class ReportError(ValueError):
@@ -90,15 +95,45 @@ class ReportStore:
     def save(self, data: dict, ip: str, now: dt.datetime | None = None) -> str:
         now = now or dt.datetime.now()
         rid = f"{now:%Y%m%d-%H%M%S}-{secrets.token_hex(3)}"
-        record = {"id": rid, "received": now.isoformat(timespec="seconds"), "ip": ip, "report": data}
-        folder = self.root / f"{now:%Y-%m}"
+        record = {"id": rid, "received": now.isoformat(timespec="seconds"), "ip": ip, "report": data,
+                  "share": secrets.token_urlsafe(18)}
+        self._write(record)
+        self.prune()
+        return rid
+
+    def _write(self, record: dict):
+        rid = record["id"]
+        folder = self.root / f"{rid[:4]}-{rid[4:6]}"
         folder.mkdir(parents=True, exist_ok=True)
         tmp = folder / f".{rid}.tmp"
         with gzip.open(tmp, "wt", encoding="utf-8") as f:
             json.dump(record, f, ensure_ascii=False)
         tmp.replace(folder / f"{rid}.json.gz")
-        self.prune()
-        return rid
+
+    def share_key(self, rid: str) -> str | None:
+        """분석 링크 열쇠. 열쇠가 없던 옛 리포트는 관리자가 볼 때 만들어 넣는다."""
+        rec = self.load(rid)
+        if not rec:
+            return None
+        if not rec.get("share"):
+            rec["share"] = secrets.token_urlsafe(18)
+            self._write(rec)
+        return rec["share"]
+
+    def load_shared(self, rid: str, key: str, now: dt.datetime | None = None) -> dict | None:
+        """열쇠가 맞고 SHARE_DAYS 일이 지나지 않은 리포트 (아니면 None — 있는지 없는지도 알려 주지 않는다)."""
+        if not SHARE_RE.fullmatch(key or ""):
+            return None
+        rec = self.load(rid)
+        if not rec or not rec.get("share") or not secrets.compare_digest(str(rec["share"]), key):
+            return None
+        try:
+            received = dt.datetime.fromisoformat(rec.get("received", ""))
+        except ValueError:
+            return None
+        if (now or dt.datetime.now()) - received > dt.timedelta(days=SHARE_DAYS):
+            return None
+        return rec
 
     def prune(self):
         files = sorted(self.root.glob("*/*.json.gz"))            # 이름이 시간순
@@ -143,6 +178,37 @@ class ReportStore:
         if not key:
             return []
         return [r for r in self.recent(limit) if r["match"] == key and r["id"] != rid]
+
+
+def report_text(rec: dict, peers: list | None = None) -> str:
+    """분석 링크로 주는 리포트 글 — 관리 화면과 같은 내용을 평문으로 (보낸 PC 의 IP·첨부 원본은 뺀다)."""
+    r = rec.get("report", {}) if isinstance(rec.get("report"), dict) else {}
+    m = r.get("match") if isinstance(r.get("match"), dict) else {}
+    out = [f"# RTS-Arena 에러리포트 {rec.get('id')}",
+           f"받은 시각(서버): {rec.get('received', '')}",
+           f"보낸 시각(PC): {r.get('created', '')}",
+           f"런처: {r.get('app', '')} {r.get('app_version', '')} (exe: {r.get('frozen', '')})",
+           f"게임: {r.get('game', '')}  엔진: {r.get('engine_version', '')}",
+           f"종류: {r.get('kind', '')}",
+           f"OS: {r.get('os', '')}"]
+    if m:
+        out.append(f"경기: {m.get('label', '')} (키 {m.get('key', '')})")
+    out += ["", "## 사용자 설명", (r.get("description") or "").strip() or "(없음)"]
+    err = r.get("error") if isinstance(r.get("error"), dict) else None
+    if err:
+        out += ["", f"## 오류: {err.get('title', '')}", str(err.get("message", ""))]
+        if err.get("traceback"):
+            out += ["", str(err["traceback"])]
+    atts = [a for a in (r.get("attachments") or []) if isinstance(a, dict)]
+    if atts:
+        out += ["", "## 첨부 (원본은 관리 화면에서)"] + [
+            f"- {a.get('name', '')} ({int(a.get('size', 0) or 0):,} 바이트, sha256 {a.get('sha256', '')})" for a in atts]
+    if peers:
+        out += ["", "## 같은 경기 다른 리포트"] + [f"- {p.get('id')} · {p.get('received')}" for p in peers]
+    for sec in r.get("sections", []):
+        if isinstance(sec, dict):
+            out += ["", f"## {sec.get('name', '')}", str(sec.get("text", ""))]
+    return "\n".join(out) + "\n"
 
 
 # ── 첨부·경기 비교 ─────────────────────────────────────
