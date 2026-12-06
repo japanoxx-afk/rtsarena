@@ -8,7 +8,8 @@
 
 결과코드: 1 승 / 2 패. 게임은 경기가 끝나면 각자 자기 결과를 서버에 보낸다 (HQnet type 0x23). 짧은 경기(승리는 1700틱,
 패배는 1500틱 — 50 ms 틱으로 약 1분 25초·1분 15초 — 이하)·기권·관전은 게임이 '무효'로 보내고 서버가 적지 않는다.
-"dis" = 결과를 보내지 않고 나간 사람 (1:1 에서 상대 결과의 반대). 맵·종족은 서버가 알 수 없다.
+"dis" = 결과를 보내지 않고 나간 사람 (1:1 에서 상대 결과의 반대). 맵·진영은 서버가 알 수 없다 → 리플레이가 붙으면 채운다
+(진영 = 고구려·백제·신라, nations()).
 
 리플레이: 통합런처(RTS-Arena 1.0.40+)가 경기 후 .mythreplay 를 POST /api/mmyth/replays 로 올린다 (parse_replay).
 형식 (천년의신화 런처 japanoxx-afk/1000year ReplayArchive):
@@ -32,9 +33,9 @@ HAS_REPLAYS = True
 MAX_REPLAY_BYTES = 32 * 1024 * 1024
 RULE_NOTE = "천년의신화 인터넷 대전 승·패 보고 기준 (무효 처리된 짧은 경기·관전 제외)"
 
-RACES: tuple = ()
-RACE_COLORS: tuple = ()
-RACE_LETTERS: tuple = ()
+RACES = ("고구려", "백제", "신라")   # 게임의 진영 고르기 = 고구려·백제·신라·랜덤 (text.dat 7600~7900)
+RACE_COLORS = ("#d9534f", "#4a90e2", "#e0b040")
+RACE_LETTERS = ("고", "백", "신")
 UNKNOWN_MAP = "맵 정보 없음"
 
 
@@ -73,7 +74,44 @@ class ReplayInfo:
 
 
 def race_name(race) -> str:
-    return "-"
+    return RACES[race] if isinstance(race, int) and 0 <= race < len(RACES) else "랜덤/기타"
+
+
+# 진영 = 시작 세이브의 플레이어 표 + 시작 유닛 (천년의신화 런처 1000year ReplayArchive.Describe 와 같은 방법, V1.070KR 0048D330 이 쓰는 형식):
+# 게임 상태 블록(A6E9A8, C034C 바이트) 의 플레이어 표 B137BC(8칸 × 33D4: +0 진영 1 고구려·2 백제·3 신라·4 랜덤, +1 자리, +2 0 사람·1 컴퓨터,
+# +3 자리 비트) 뒤 13C·168 바이트, 그 뒤 살아 있는 유닛 하나에 904 바이트 (+75 종류, +76 주인). 상태 블록은 파일 끝에서 유닛 수만큼 거슬러 찾는다.
+# '랜덤' 으로 고른 사람의 실제 진영은 시작 유닛(일꾼·영웅)의 종류로 정한다.
+STATE_SIZE, AFTER_STATE, UNIT_SIZE, PLAYER_SIZE = 0xC034C, 0x13C + 0x168, 0x904, 0x33D4
+PLAYERS_AT = 0xB137BC - 0xA6E9A8
+START_UNITS = {23: 0, 7: 0, 20: 1, 31: 1, 4: 2, 21: 2}
+
+
+def nations(initial: bytes) -> dict:
+    """자리 → 진영 번호 (0 고구려·1 백제·2 신라). 못 읽으면 빈 dict."""
+    lo = 0x46 + 0xB0
+    for units in range(1200):
+        state = len(initial) - STATE_SIZE - AFTER_STATE - units * UNIT_SIZE
+        if state < lo:
+            break
+        table = state + PLAYERS_AT
+        if not all(initial[table + i * PLAYER_SIZE] <= 6 and initial[table + i * PLAYER_SIZE + 1] == i
+                   and initial[table + i * PLAYER_SIZE + 2] <= 1 and initial[table + i * PLAYER_SIZE + 3] == 1 << i
+                   for i in range(8)):
+            continue
+        first, seen = state + STATE_SIZE + AFTER_STATE, {}
+        for u in range(units):
+            kind, owner = initial[first + u * UNIT_SIZE + 0x75], initial[first + u * UNIT_SIZE + 0x76]
+            if owner < 8 and owner not in seen and kind in START_UNITS:
+                seen[owner] = START_UNITS[kind]
+        out = {}
+        for i in range(8):
+            code = initial[table + i * PLAYER_SIZE]
+            if i in seen and 1 <= code <= 4:
+                out[i] = seen[i]
+            elif 1 <= code <= 3:
+                out[i] = code - 1
+        return out
+    return {}
 
 
 def map_display(path: str) -> str:
@@ -153,6 +191,12 @@ def parse_replay(data: bytes, filename: str = "") -> ReplayInfo:
             continue
         seen.add(name.lower())
         players.append(PlayerInfo(slot, name))
+    try:
+        side = nations(initial)
+    except IndexError:
+        side = {}
+    for p in players:
+        p.race = side.get(p.index)
     game_map = _cstr(initial[MAP_AT:MAP_AT + MAP_LEN]) if len(initial) > MAP_AT else ""
     return ReplayInfo(start=start, end=start + dt.timedelta(seconds=int(duration)), map_path=game_map,
                       duration=duration, players=players)

@@ -40,6 +40,12 @@ def main():
             logging.getLogger("arena").info("예전 리플레이 %d개에서 플레이어 지표를 채움", n)
     except Exception:  # noqa: BLE001 - 지표는 없어도 사이트는 돈다
         logging.getLogger("arena").exception("플레이어 지표 채우기 실패")
+    try:
+        n = store.backfill_races()
+        if n:
+            logging.getLogger("arena").info("예전 리플레이에서 진영 %d개를 채움", n)
+    except Exception:  # noqa: BLE001 - 진영은 없어도 사이트는 돈다
+        logging.getLogger("arena").exception("진영 채우기 실패")
     if any(store.source(k) for k in store.sources):
         start_sync_thread(cfg, store)
     logging.getLogger("arena").info("RTS ARENA on http://%s:%d (data=%s, rakmu=%s, samchun=%s, wanggun=%s)", cfg.host, cfg.port,

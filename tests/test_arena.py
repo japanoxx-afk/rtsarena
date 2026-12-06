@@ -813,14 +813,25 @@ class IopTests(unittest.TestCase):
         self.assertFalse(iop.is_multiplayer(info))
 
 
-def make_mythreplay(names, players, recorded_at, ticks, game_map="[HQ]태극무궁0.1", salt=0):
-    """천년의신화 런처 ReplayArchive 형식의 작은 .mythreplay (정보 JSON · 시작 세이브 · 명령 기록)."""
+def make_mythreplay(names, players, recorded_at, ticks, game_map="[HQ]태극무궁0.1", salt=0, sides=None, units=()):
+    """천년의신화 런처 ReplayArchive 형식의 작은 .mythreplay (정보 JSON · 시작 세이브 · 명령 기록).
+    sides = 자리별 진영 코드(1 고구려·2 백제·3 신라·4 랜덤) → 상태 블록·플레이어 표·유닛(종류, 주인)을 넣는다."""
     import hashlib
     import struct
+    from arena.games import mmyth as M
     initial = bytearray(0x200)
     enc = game_map.encode("cp949")
     initial[0x4E:0x4E + len(enc)] = enc
     initial[-1] = salt
+    if sides:
+        state = len(initial)
+        initial += bytearray(M.STATE_SIZE + M.AFTER_STATE + len(units) * M.UNIT_SIZE)
+        for i in range(8):
+            at = state + M.PLAYERS_AT + i * M.PLAYER_SIZE
+            initial[at:at + 4] = bytes([sides[i] if i < len(sides) else 0, i, 0 if i < len(names) else 1, 1 << i])
+        for n, (kind, owner) in enumerate(units):
+            at = state + M.STATE_SIZE + M.AFTER_STATE + n * M.UNIT_SIZE
+            initial[at + 0x75], initial[at + 0x76] = kind, owner
     commands = b"MYTHRP01" + struct.pack("<I", 0xFFFFFFFF)
     info = {"Format": 1, "Rules": 1, "Mode": 3, "Frames": ticks, "FirstTick": 0, "LastTick": ticks, "TickMilliseconds": 50,
             "RecordedAt": recorded_at, "Players": players, "PlayerNames": names + ["컴퓨터"] * (8 - len(names)),
@@ -870,6 +881,31 @@ class MmythTests(unittest.TestCase):
         self.assertEqual(len(m["replays"]), 2)
         self.assertEqual({p["name"]: p["result"] for p in m["players"]}, {"화랑": "win", "계백": "lose"})
         self.assertEqual((m["map_name"], int(m["duration"])), ("[HQ]태극무궁0.1", 29 * 60))
+
+    def test_nations_from_the_start_save(self):
+        """진영 = 플레이어 표 코드, '랜덤'(4) 은 시작 유닛 종류로 (2026-12-06: 사이트에 진영이 안 나옴)."""
+        from arena import web
+        from arena.games import get, mmyth
+        data = make_mythreplay(["화랑", "계백", "을지"], [0, 1, 2], "2026-12-04T17:00:10Z", 20 * 60 * 29,
+                               sides=[3, 2, 4], units=[(4, 0), (20, 1), (7, 2), (49, 2)])
+        info = mmyth.parse_replay(data)
+        self.assertEqual([(p.name, mmyth.race_name(p.race)) for p in info.players],
+                         [("화랑", "신라"), ("계백", "백제"), ("을지", "고구려")])
+        self.assertEqual([p.race for p in mmyth.parse_replay(make_mythreplay(["a", "b"], [0, 1], "2026-12-04T17:00:10Z", 900)).players],
+                         [None, None])                                    # 상태 블록을 못 찾으면 진영 없음
+        st = self.store()
+        st.import_server_records("mmyth")
+        r = st.ingest("mmyth", make_mythreplay(["화랑", "계백"], [0, 1], "2026-12-04T17:00:10Z", 20 * 60 * 29,
+                                               sides=[3, 2], units=[(4, 0), (20, 1)]), "a.mythreplay")
+        m = st.match("mmyth", r.match_hash)
+        self.assertEqual({p["name"]: p["race"] for p in m["players"]}, {"화랑": 2, "계백": 1})
+        self.assertIn("신라", web.page_matches(Config(), st, get("mmyth"), {}))
+        # 진영을 읽기 전에 올라온 리플레이 → 시작할 때 채운다
+        with st.db.tx() as c:
+            c.execute("UPDATE match_players SET race=NULL")
+        self.assertEqual(st.backfill_races(), 2)
+        self.assertEqual({p["name"]: p["race"] for p in st.match("mmyth", r.match_hash)["players"]}, {"화랑": 2, "계백": 1})
+        self.assertEqual(st.backfill_races(), 0)
 
     def test_short_match_and_rejected(self):
         from arena.games import mmyth

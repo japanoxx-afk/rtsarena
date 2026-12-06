@@ -381,6 +381,29 @@ class Store:
                       " WHERE match_id=? AND name=? COLLATE NOCASE" + cond,
                       (st["peak_army"], st["units_made"], st["buildings_made"], mid, p.name))
 
+    def backfill_races(self) -> int:
+        """진영을 알게 되기 전에 올라온 리플레이에서 진영을 채운다 (시작할 때, 비어 있는 경기만). 채운 경기 수를 돌려준다."""
+        done = 0
+        for g in games.GAMES:
+            key, mod = g.key, g.module
+            if mod is None or not getattr(mod, "RACES", None) or not getattr(mod, "HAS_REPLAYS", False) or key == "rakmu":
+                continue
+            rows = self.db.q(
+                "SELECT r.match_id, r.stored_path FROM replays r JOIN matches m ON m.id=r.match_id AND m.game=?"
+                " WHERE EXISTS (SELECT 1 FROM match_players p WHERE p.match_id=r.match_id AND p.race IS NULL)"
+                " ORDER BY r.match_id, r.duration DESC", (key,))
+            for r in rows:
+                try:
+                    info = mod.parse_replay((self.replay_dir / r["stored_path"]).read_bytes())
+                except (OSError, ValueError):
+                    continue
+                with self.db.tx() as c:
+                    for p in info.players:
+                        if p.race is not None:
+                            done += c.execute("UPDATE match_players SET race=? WHERE match_id=? AND lower(name)=? AND race IS NULL",
+                                              (p.race, r["match_id"], p.name.lower())).rowcount
+        return done
+
     def backfill_player_stats(self) -> int:
         """지표 열이 생기기 전에 올라온 리플레이를 다시 읽어 채운다 (시작할 때 한 번)."""
         rows = self.db.q(
