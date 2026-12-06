@@ -161,6 +161,29 @@ class ReportApiTests(_Server):
         code, html = self.get("/admin/reports", "admin-pw")
         self.assertIn("2.2.2.2", html)
 
+    def test_forged_forwarded_for_is_ignored(self):
+        """밖에서 꾸민 X-Forwarded-For (앞쪽) 로 IP 한도를 피하지 못한다: 프록시가 덧붙인 맨 뒤 주소로 센다."""
+        body = json.dumps(REPORT).encode()
+        codes = []
+        for fake in ("9.9.9.1", "9.9.9.2", "9.9.9.3", "9.9.9.4"):
+            req = urllib.request.Request(self.url + "/api/reports", data=body, method="POST",
+                                         headers={"X-Arena-Token": "test-token", "X-Forwarded-For": f"{fake}, 3.3.3.3"})
+            try:
+                with urllib.request.urlopen(req, timeout=5) as r:
+                    codes.append(r.status)
+            except urllib.error.HTTPError as e:
+                codes.append(e.code)
+        self.assertEqual(codes, [200, 200, 200, 429])
+
+    def test_admin_password_guessing_is_limited(self):
+        from arena import web
+        web.ADMIN_FAILS.clear()
+        for _ in range(web.ADMIN_FAIL_LIMIT):
+            self.assertEqual(self.get("/admin/reports", "wrong")[0], 401)
+        self.assertEqual(self.get("/admin/reports", "admin-pw")[0], 401)      # 잠깐 막힘 (맞는 비밀번호도)
+        web.ADMIN_FAILS.clear()
+        self.assertEqual(self.get("/admin/reports", "admin-pw")[0], 200)
+
     def test_admin_disabled_without_token(self):
         self.tearDown()
         os.environ["ARENA_ADMIN_TOKEN"] = ""

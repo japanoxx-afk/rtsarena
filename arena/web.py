@@ -9,6 +9,7 @@ import logging
 import math
 import re
 import threading
+import time
 import urllib.parse
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -694,8 +695,10 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             trusted = False
         if trusted:
-            fwd = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip() or \
-                  (self.headers.get("X-Real-IP") or "").strip()
+            # X-Real-IP 는 프록시가 새로 쓰는 값이다. X-Forwarded-For 는 밖에서 보낸 값 뒤에 프록시가 덧붙이므로
+            # **맨 뒤**가 실제 주소다 (맨 앞을 믿으면 꾸민 헤더로 IP 한도를 피할 수 있었다).
+            fwd = (self.headers.get("X-Real-IP") or "").strip() or \
+                  (self.headers.get("X-Forwarded-For") or "").split(",")[-1].strip()
             try:
                 return str(ipaddress.ip_address(fwd))
             except ValueError:
@@ -703,15 +706,27 @@ class Handler(BaseHTTPRequestHandler):
         return peer
 
     def _admin_ok(self) -> bool:
-        """HTTP Basic 인증: 아이디는 아무거나, 비밀번호 = ARENA_ADMIN_TOKEN."""
+        """HTTP Basic 인증: 아이디는 아무거나, 비밀번호 = ARENA_ADMIN_TOKEN.
+        같은 IP 가 10분에 10번 틀리면 그동안 맞는 비밀번호도 받지 않는다 (비밀번호 맞히기 막기)."""
         want = self.cfg.admin_token
         auth = self.headers.get("Authorization", "")
-        if want and auth.startswith("Basic "):
-            try:
-                _, _, pw = base64.b64decode(auth[6:]).decode("utf-8").partition(":")
-            except (ValueError, UnicodeDecodeError):
-                return False
-            return hmac.compare_digest(pw.encode(), want.encode())
+        if not (want and auth.startswith("Basic ")):
+            return False
+        ip, now = self.client_ip(), time.time()
+        fails = [t for t in ADMIN_FAILS.get(ip, []) if now - t < ADMIN_FAIL_WINDOW]
+        if len(fails) >= ADMIN_FAIL_LIMIT:
+            ADMIN_FAILS[ip] = fails
+            return False
+        try:
+            _, _, pw = base64.b64decode(auth[6:]).decode("utf-8").partition(":")
+        except (ValueError, UnicodeDecodeError):
+            pw = ""
+        if hmac.compare_digest(pw.encode(), want.encode()):
+            return True
+        ADMIN_FAILS[ip] = fails + [now]
+        if len(ADMIN_FAILS) > 10000:
+            ADMIN_FAILS.clear()
+        log.warning("관리 화면 비밀번호 틀림: %s (%d번째)", ip, len(fails) + 1)
         return False
 
     def _admin_reports(self, rest, params):
@@ -911,6 +926,10 @@ class Handler(BaseHTTPRequestHandler):
         code = 200 if res.ok else 422
         return self.json({"ok": res.ok, "status": res.status, "message": res.message, "match": res.match_hash,
                           "url": f"/{parts[1]}/matches" if res.ok else ""}, code)
+
+
+ADMIN_FAILS: dict = {}                # IP -> 관리 화면 비밀번호를 틀린 시각들
+ADMIN_FAIL_LIMIT, ADMIN_FAIL_WINDOW = 10, 600.0
 
 
 # ---------------------------------------------------------------- 에러리포트 관리 화면
