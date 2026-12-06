@@ -31,6 +31,8 @@
 | 사이트 랭킹 = 게임 안 랭킹 | 2026-11-22 수정(98fe222): 다시보기 녹화 중복 제거 + 결과코드 판정. **NAS 반영 필요** |
 | **삼국지천명2 (드롭박스)** | 2026-11-26 구현·테스트 (21개 통과). 호환 서버 1.3.58(samchun 저장소)의 `data/matches.json` 을 1분마다 가져옴. 리더보드 = 게임 안 랭킹 (실제 서버 코드로 60판 만들어 대조, 완전 일치). **NAS: samchun 스택 배포 + rtsarena 코드·compose 업데이트 필요** |
 | **태조왕건 (드롭박스)** | 2026-11-28 구현·테스트. 더미서버 2.0(wanggun 저장소)의 `data/matches.json` 을 1분마다 가져옴. 리더보드 = 게임 안 순위 (실제 서버로 만든 기록으로 대조). 리플레이 없음. **NAS: wanggun 스택 배포(wanggun deploy/NAS_DEPLOY.md) + rtsarena 코드·compose 업데이트 필요** |
+| **실시간 접속자** (2026-11-29) | 통합런처 하트비트 `POST /api/presence`(업로드 토큰, 메모리만) + 게임 서버 `<KEY>_ONLINE_URL` 15초마다 → `GET /api/online`. 라크무는 server 0.9025(/online) 필요. 테스트 tests/test_online.py. **NAS 반영 필요** — deploy/ONLINE.md |
+| **통합런처 에러리포트** (2026-11-29) | `POST /api/reports`(업로드 토큰) → data/reports/, 관리 화면 `/admin/reports`(ARENA_ADMIN_TOKEN, Basic 인증). 테스트 tests/test_reports.py. **NAS 반영 필요** — deploy/REPORTS.md |
 | 참고 사이트 방문 | HTTPS 는 연결 거부, `curl http://jw2-arena.com/matches` 는 됨 (구조 참고용) |
 
 ## 3. 구조
@@ -228,3 +230,6 @@ python tools/demo_seed.py; $env:ARENA_DATA_DIR="data-demo"; python -m arena
   rtsarena NAS 반영: app/arena 덮어쓰기 + 스택 compose 를 이 저장소 deploy/compose.yaml 로 Update (SAMCHUN_MATCHES_FILE 추가).
 - 2026-11-26: 삼국지천명2 리플레이 업로드 (런처 1.3.58 자동 업로드 + 사이트 해석기). mono 로 런처 모듈을 빌드해 이 사이트에 실제 업로드 시험 통과.
 - 2026-11-28: 태조왕건 추가 (드롭박스). wanggun 더미서버 2.0 에 경기 기록(matches.json)·전적 HTTP·NAS 스택(deploy/) 을 함께 넣음.
+- 2026-12-04: 임팩트 오브 파워 추가 (드롭박스, arena 0.4.0). `arena/games/iop.py` — NAS 서버(rts-arena-launcher `deploy/iop-live` 1.3)가
+  게임의 승·패 보고(kind 13)를 적는 `game-servers/iop-live/data/matches.json` (`IOP_MATCHES_FILE`, compose 기본값) +
+  통합런처 `.ioprep` 업로드(`POST /api/iop/replays`). 종족 이름 대응은 확인 전이라 숨김 (RACES 비움).

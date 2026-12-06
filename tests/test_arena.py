@@ -608,6 +608,33 @@ WANGGUN_RAW = [
 WANGGUN_SERVER_RANKING = [("궁예", 1010, 1, 0, 0), ("왕건", 1000, 1, 1, 0), ("견훤", 990, 0, 1, 0)]
 
 
+def make_wgr(names, finished_at, duration, mapname, salt=b""):
+    """태조왕건 런처 replay_store 형식의 작은 .wgr (참가자 표만 채운 initial.sav)."""
+    import hashlib
+    import io
+    import struct
+    import zipfile
+    from arena.games import wanggun as W
+    sav = bytearray(struct.pack("<H", 0x65) + bytes(W.PLAYER_OFFSET - 2 + 9 * W.PLAYER_SIZE))
+    for i, n in enumerate(names):
+        row = W.PLAYER_OFFSET + i * W.PLAYER_SIZE
+        sav[row + 4], sav[row + 5] = i % 3, 0x20
+        raw = n.encode("cp949")
+        sav[row + 7:row + 7 + len(raw)] = raw
+    for i in range(len(names), len(names) + 2):                       # 컴퓨터 2
+        sav[W.PLAYER_OFFSET + i * W.PLAYER_SIZE + 5] = 0x10
+    payload = {"000001.initial.sav": bytes(sav), "000001.events.bin": b"ev" + salt}
+    meta = {"format": 1, "complete": True, "kind": "commands", "id": "a6cbfef0-2882-4dbf-b81c-c8782072d9f8",
+            "finished_at": finished_at, "duration_seconds": duration, "map": mapname,
+            "payload": {k: {"size": len(v), "sha256": hashlib.sha256(v).hexdigest()} for k, v in payload.items()}}
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for k, v in payload.items():
+            z.writestr(k, v)
+        z.writestr("manifest.json", json.dumps(meta, ensure_ascii=False))
+    return buf.getvalue()
+
+
 class WanggunTests(unittest.TestCase):
     """드롭박스 태조왕건: 더미서버 matches.json → 리더보드(= 게임 안 순위)·전적기록."""
 
@@ -639,8 +666,222 @@ class WanggunTests(unittest.TestCase):
         game = get("wanggun")
         self.assertTrue(game.ready)
         html = web.page_matches(cfg, st, game, {})
-        self.assertIn("리플레이 미지원", html)
+        self.assertIn("리플레이 없음", html)
         self.assertIn("고려벌판", html)
         self.assertIn("github.com/japanoxx-afk/wanggun/releases", web.page_download(cfg, game))
         self.assertEqual(st.ingest("wanggun", b"junk", "x.bin").status, "rejected")
         db.conn.close()
+
+    def test_replay_upload_attaches_to_server_match(self):
+        """통합런처가 올린 .wgr: 더미서버 경기(같은 사람, 끝 시각)에 붙고, 두 사람이 올리면 리플레이 2개."""
+        db = Database(Path(self.tmp) / "a.sqlite3")
+        st = Store(db, Path(self.tmp) / "replays", None, 15, {"wanggun": FakeSource(WANGGUN_RAW)})
+        st.import_server_records("wanggun")
+        # 20:00 시작 ~ 20:29:50 끝 (30분 경기, 서버 결과 20:30) — 끝 시각은 UTC 로 저장된다
+        a = make_wgr(["왕건", "견훤"], "2026-11-27T11:29:50+00:00", 1790, "Maps\\Multi\\고려벌판.wgm")
+        b = make_wgr(["왕건", "견훤"], "2026-11-27T11:29:52+00:00", 1792, "Maps\\Multi\\고려벌판.wgm", salt=b"2")
+        r1 = st.ingest("wanggun", a, "2026-11-27_20-29-50.wgr", "왕건")
+        self.assertEqual((r1.ok, r1.status), (True, "merged"), r1.message)
+        r2 = st.ingest("wanggun", b, "2026-11-27_20-29-52.wgr", "견훤")
+        self.assertEqual((r2.status, r2.match_hash), ("merged", r1.match_hash))
+        self.assertEqual(st.ingest("wanggun", a, "again.wgr").status, "duplicate")
+        m = st.match("wanggun", r1.match_hash)
+        self.assertEqual(len(m["replays"]), 2)
+        self.assertEqual({p["name"]: p["result"] for p in m["players"]}, {"왕건": "win", "견훤": "lose"})
+        self.assertEqual(st.match_rows("wanggun")[0], 2)                      # 새 경기를 만들지 않음
+        solo = make_wgr(["왕건"], "2026-11-27T12:00:00+00:00", 300, "x.wgm")
+        self.assertEqual(st.ingest("wanggun", solo, "s.wgr").status, "rejected")   # 혼자(나 + 컴퓨터)
+        db.conn.close()
+
+    @unittest.skipUnless(Path("/mnt/user-data/uploads/wanggun/Replays/2026-10-18_14-22-01.wgr").is_file(), "실제 .wgr 없음")
+    def test_real_wgr_parses(self):
+        from arena.games import wanggun
+        info = wanggun.parse_replay(Path("/mnt/user-data/uploads/wanggun/Replays/2026-10-18_14-22-01.wgr").read_bytes())
+        self.assertEqual([p.name for p in info.players], ["WangGun"])     # 나 + 컴퓨터 3
+        self.assertEqual(info.map_name, "(4)다리와 다리")
+        self.assertEqual(info.end.strftime("%H:%M"), "14:22")
+        self.assertFalse(wanggun.is_multiplayer(info))
+
+
+# 임팩트 오브 파워 NAS 서버(iop_nas_server.py 1.3) data/matches.json 과 같은 모양
+IOP_RAW = [
+    {"id": "1796300000-3", "time": "2026-12-04 21:30:00", "started": "2026-12-04 21:00:00", "room": "1:1 초보", "map": "",
+     "players": ["alpha", "bravo"],
+     "results": {"alpha": {"code": 1, "at": "2026-12-04 21:30:00"}, "bravo": {"code": 2, "at": "2026-12-04 21:30:01", "dis": True}}},
+]
+
+
+def make_ioprep(names, recorded_at, ticks, map_path="map\\multi\\Bladdera4.map", mode=2, computers=0, salt=0, watcher=""):
+    """iop 런처 iop_replay.pack 형식의 작은 .ioprep."""
+    import hashlib
+    import struct
+    import zlib
+    from arena.games import iop as I
+    raw = bytearray(I.HEADER)
+    raw[:4] = b"IOPR"
+    struct.pack_into("<8I", raw, 4, 1, mode, 11, 22, 33, 15, 0, 100)
+    kinds = [4] * len(names) + [1] * computers + ([6] if watcher else [])
+    for slot, name in enumerate(list(names) + [""] * computers + ([watcher] if watcher else [])):
+        raw[I.BLOCK + I.B_TYPES + slot] = kinds[slot]
+        raw[I.BLOCK + I.B_RACES + slot] = slot % 3
+        enc = name.encode("cp949")
+        raw[I.BLOCK + I.B_NAMES + slot * I.NAME_LEN:I.BLOCK + I.B_NAMES + slot * I.NAME_LEN + len(enc)] = enc
+    enc = map_path.encode("cp949")
+    raw[I.BLOCK + I.B_MAP:I.BLOCK + I.B_MAP + len(enc)] = enc
+    raw += b"\x02" + bytes([salt]) + bytes(0x6F)
+    raw += b"\x01" + struct.pack("<III", 100 + ticks, 1, 2) + b"\x04" + struct.pack("<I", 100 + ticks)
+    meta = json.dumps({"format": 1, "recorded_at": recorded_at, "mode": mode,
+                       "raw_sha256": hashlib.sha256(raw).hexdigest()}, ensure_ascii=False).encode()
+    z = zlib.compress(bytes(raw))
+    return I.MAGIC + struct.pack("<I", len(meta)) + meta + struct.pack("<I", len(z)) + z + struct.pack("<I", 0)
+
+
+class IopTests(unittest.TestCase):
+    """드롭박스 임팩트 오브 파워: NAS 서버 matches.json → 리더보드·전적기록, 통합런처 .ioprep 업로드."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def store(self, raw=IOP_RAW):
+        db = Database(Path(self.tmp) / "a.sqlite3")
+        self.addCleanup(db.conn.close)
+        return Store(db, Path(self.tmp) / "replays", None, 15, {"iop": FakeSource(raw)})
+
+    def test_registered_and_configured(self):
+        from arena.games import get, iop
+        self.assertTrue(get("iop").ready)
+        self.assertIs(get("iop").module, iop)
+        with mock.patch.dict(os.environ, {"IOP_MATCHES_FILE": "/x/matches.json"}):
+            self.assertEqual(Config().lobby_sources()["iop"], ("/x/matches.json", ""))
+
+    def test_import_and_leaderboard(self):
+        st = self.store()
+        s = st.import_server_records("iop")
+        self.assertEqual((s["created"], s["results"]), (1, 1))
+        lb = {r["name"]: (r["w"], r["l"]) for r in st.leaderboard("iop")}
+        self.assertEqual(lb, {"alpha": (1, 0), "bravo": (0, 1)})
+        from arena import web
+        from arena.games import get
+        html = web.page_matches(Config(), st, get("iop"), {})
+        self.assertIn("1:1 초보", html)
+        self.assertIn("리플레이 없음", html)
+        self.assertIn("자동으로 올립니다", web.page_download(Config(), get("iop")))
+
+    def test_replay_upload_attaches_to_server_match(self):
+        st = self.store()
+        st.import_server_records("iop")
+        a = make_ioprep(["alpha", "bravo"], "2026-12-04T21:29:58", 15 * 1790, watcher="구경꾼")
+        b = make_ioprep(["alpha", "bravo"], "2026-12-04T21:30:03", 15 * 1790, salt=1)
+        r1 = st.ingest("iop", a, "LastReplay.ioprep", "alpha")
+        self.assertEqual((r1.ok, r1.status), (True, "merged"), r1.message)
+        r2 = st.ingest("iop", b, "b.ioprep", "bravo")
+        self.assertEqual((r2.status, r2.match_hash), ("merged", r1.match_hash))
+        self.assertEqual(st.ingest("iop", a, "again.ioprep").status, "duplicate")
+        m = st.match("iop", r1.match_hash)
+        self.assertEqual(len(m["replays"]), 2)
+        self.assertEqual({p["name"]: p["result"] for p in m["players"]}, {"alpha": "win", "bravo": "lose"})   # 관전자는 참가자가 아님
+        self.assertEqual(m["map_name"], "Bladdera4")
+        self.assertEqual(int(m["duration"]), 1790)
+        self.assertEqual(st.match_rows("iop")[0], 1)
+
+    def test_short_match_without_server_result(self):
+        """3분 안 된 경기는 게임이 결과를 보내지 않는다 → 리플레이만으로 새 경기 (결과 미확인)."""
+        st = self.store([])
+        r = st.ingest("iop", make_ioprep(["alpha", "bravo"], "2026-12-04T22:00:00", 15 * 60), "x.ioprep")
+        self.assertEqual(r.status, "created", r.message)
+        self.assertEqual([p["result"] for p in st.match("iop", r.match_hash)["players"]], [None, None])
+
+    def test_rejected(self):
+        st = self.store([])
+        self.assertEqual(st.ingest("iop", b"junk", "x.ioprep").status, "rejected")
+        solo = make_ioprep(["alpha"], "2026-12-04T22:00:00", 900, mode=1, computers=1)
+        self.assertEqual(st.ingest("iop", solo, "s.ioprep").status, "rejected")
+        lan_vs_ai = make_ioprep(["alpha"], "2026-12-04T22:00:00", 900, computers=2)
+        self.assertEqual(st.ingest("iop", lan_vs_ai, "s.ioprep").status, "rejected")
+        broken = bytearray(make_ioprep(["alpha", "bravo"], "2026-12-04T22:00:00", 900))
+        broken[-12] ^= 0xFF
+        self.assertEqual(st.ingest("iop", bytes(broken), "b.ioprep").status, "rejected")
+        from arena.games import iop
+        with self.assertRaises(iop.ReplayError):
+            iop.parse_replay(iop.MAGIC + b"\xff\xff\xff\x7f" + b"{}")
+
+    @unittest.skipUnless(Path("/mnt/user-data/uploads/IOP/Replays/LastReplay.ioprep").is_file(), "실제 .ioprep 없음")
+    def test_real_ioprep_parses(self):
+        from arena.games import iop
+        info = iop.parse_replay(Path("/mnt/user-data/uploads/IOP/Replays/LastReplay.ioprep").read_bytes())
+        self.assertEqual((info.map_name, info.multiplayer, int(info.duration)), ("Bladdera4", False, 32))
+        self.assertFalse(iop.is_multiplayer(info))
+
+
+def make_mythreplay(names, players, recorded_at, ticks, game_map="[HQ]태극무궁0.1", salt=0):
+    """천년의신화 런처 ReplayArchive 형식의 작은 .mythreplay (정보 JSON · 시작 세이브 · 명령 기록)."""
+    import hashlib
+    import struct
+    initial = bytearray(0x200)
+    enc = game_map.encode("cp949")
+    initial[0x4E:0x4E + len(enc)] = enc
+    initial[-1] = salt
+    commands = b"MYTHRP01" + struct.pack("<I", 0xFFFFFFFF)
+    info = {"Format": 1, "Rules": 1, "Mode": 3, "Frames": ticks, "FirstTick": 0, "LastTick": ticks, "TickMilliseconds": 50,
+            "RecordedAt": recorded_at, "Players": players, "PlayerNames": names + ["컴퓨터"] * (8 - len(names)),
+            "InitialSHA256": hashlib.sha256(initial).hexdigest(), "CommandsSHA256": hashlib.sha256(commands).hexdigest()}
+    head = json.dumps(info, ensure_ascii=False).encode("utf-8")
+    return b"MYTHPK01" + b"".join(struct.pack("<i", len(x)) + bytes(x) for x in (head, initial, commands))
+
+
+class MmythTests(unittest.TestCase):
+    """드롭박스 천년의신화: NAS 서버(HQnet 로비) matches.json → 리더보드·전적기록, 통합런처 .mythreplay 업로드."""
+    RAW = [{"id": "1796400000000", "time": "2026-12-05 02:30:00", "started": "2026-12-05 02:00:00", "room": "신라 vs 백제",
+            "map": "", "players": ["화랑", "계백"],
+            "results": {"화랑": {"code": 1, "at": "x", "score": 12}, "계백": {"code": 2, "at": "x", "score": 4, "dis": True}}}]
+
+    def store(self, raw=None):
+        tmp = tempfile.mkdtemp()
+        db = Database(Path(tmp) / "a.sqlite3")
+        self.addCleanup(db.conn.close)
+        return Store(db, Path(tmp) / "replays", None, 15, {"mmyth": FakeSource(self.RAW if raw is None else raw)})
+
+    def test_import_and_pages(self):
+        from arena import web
+        from arena.games import get, mmyth
+        st = self.store()
+        self.assertIs(get("mmyth").module, mmyth)
+        s = st.import_server_records("mmyth")
+        self.assertEqual((s["created"], s["results"]), (1, 1))
+        self.assertEqual({r["name"]: (r["w"], r["l"]) for r in st.leaderboard("mmyth")}, {"화랑": (1, 0), "계백": (0, 1)})
+        html = web.page_matches(Config(), st, get("mmyth"), {})
+        self.assertIn("신라 vs 백제", html)
+        self.assertIn("리플레이 없음", html)
+        self.assertIn("자동으로 올립니다", web.page_download(Config(), get("mmyth")))
+        with mock.patch.dict(os.environ, {"MMYTH_MATCHES_FILE": "/x/m.json"}):
+            self.assertEqual(Config().lobby_sources()["mmyth"], ("/x/m.json", ""))
+
+    def test_replay_upload_attaches_to_server_match(self):
+        """RecordedAt 은 기록 시작(UTC) → KST 로 바꾸고 + 경기 시간 = 끝. 서버 경기(결과 시각 KST)에 붙는다."""
+        st = self.store()
+        st.import_server_records("mmyth")
+        a = make_mythreplay(["화랑", "계백"], [0, 1], "2026-12-04T17:00:10.1234567Z", 20 * 60 * 29)
+        b = make_mythreplay(["화랑", "계백"], [0, 1], "2026-12-04T17:00:12.0000000Z", 20 * 60 * 29, salt=1)
+        r1 = st.ingest("mmyth", a, "20261205-020010-aa.mythreplay", "화랑")
+        self.assertEqual((r1.ok, r1.status), (True, "merged"), r1.message)
+        self.assertEqual(st.ingest("mmyth", b, "b.mythreplay", "계백").match_hash, r1.match_hash)
+        self.assertEqual(st.ingest("mmyth", a, "again.mythreplay").status, "duplicate")
+        m = st.match("mmyth", r1.match_hash)
+        self.assertEqual(len(m["replays"]), 2)
+        self.assertEqual({p["name"]: p["result"] for p in m["players"]}, {"화랑": "win", "계백": "lose"})
+        self.assertEqual((m["map_name"], int(m["duration"])), ("[HQ]태극무궁0.1", 29 * 60))
+
+    def test_short_match_and_rejected(self):
+        from arena.games import mmyth
+        st = self.store([])
+        r = st.ingest("mmyth", make_mythreplay(["Nyai", "aa"], [0, 1], "2026-12-05T18:57:26.6842920Z", 1530), "x.mythreplay")
+        self.assertEqual(r.status, "created", r.message)                       # 짧은 경기 = 서버 결과 없음 → 결과 미확인
+        m = st.match("mmyth", r.match_hash)
+        self.assertEqual(([p["result"] for p in m["players"]], m["played_at"][:16]), ([None, None], "2026-12-06 03:57"))
+        self.assertEqual(st.ingest("mmyth", b"x", "a.mythreplay").status, "rejected")
+        solo = make_mythreplay(["alpha"], [0], "2026-12-05T18:57:26Z", 900)
+        self.assertEqual(st.ingest("mmyth", solo, "s.mythreplay").status, "rejected")
+        broken = bytearray(make_mythreplay(["alpha", "bravo"], [0, 1], "2026-12-05T18:57:26Z", 900))
+        broken[-1] ^= 1
+        with self.assertRaises(mmyth.ReplayError):
+            mmyth.parse_replay(bytes(broken))

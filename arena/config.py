@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import urllib.parse
 from pathlib import Path
 
 
@@ -16,6 +17,17 @@ class Config:
         self.port = int(_env("ARENA_PORT", "8080"))
         # 런처 업로드 토큰. 비워 두면 토큰 없이 받는다(개발용). 실제 값은 저장소에 넣지 않는다.
         self.upload_token = _env("ARENA_UPLOAD_TOKEN")
+        # 에러리포트 토큰 (비우면 검사 안 함 — 기본). 리플레이 업로드 토큰과 별개.
+        self.reports_token = _env("ARENA_REPORTS_TOKEN")
+        # 에러리포트 관리 화면(/admin/reports) 비밀번호. 비워 두면 관리 화면이 꺼진다(404). 리포트 받기는 계속된다.
+        self.admin_token = _env("ARENA_ADMIN_TOKEN")
+        # 통합런처 설치 프로그램 사본 /download/arena/v<버전>/RTS-Arena-Setup.exe (arena/mirror.py). 0 이면 끔.
+        self.arena_mirror = _env("ARENA_MIRROR", "1") not in ("0", "false", "no", "")
+        self.arena_mirror_seconds = int(_env("ARENA_MIRROR_SECONDS", "600"))
+        # 에러리포트 보관 한도: 개수, 용량(MB), 같은 IP 에서 시간당 최대 개수
+        self.reports_max_files = int(_env("ARENA_REPORTS_MAX_FILES", "2000"))
+        self.reports_max_mb = int(_env("ARENA_REPORTS_MAX_MB", "500"))
+        self.reports_per_ip_hour = int(_env("ARENA_REPORTS_PER_IP_HOUR", "20"))
         # 라크무 로비 서버의 전적 기록(승패 결과). 파일이 있으면 파일, 없으면 URL.
         self.rakmu_matches_file = _env("RAKMU_MATCHES_FILE")
         self.rakmu_matches_url = _env("RAKMU_MATCHES_URL")
@@ -26,6 +38,15 @@ class Config:
         # 태조왕건 더미서버(wanggun dummyserver.py 2.0+)의 전적 기록 — 같은 matches.json 형식
         self.wanggun_matches_file = _env("WANGGUN_MATCHES_FILE")
         self.wanggun_matches_url = _env("WANGGUN_MATCHES_URL")
+        # 임팩트 오브 파워 NAS 서버(rts-arena-launcher deploy/iop-live 1.3+)의 전적 기록 — 같은 matches.json 형식
+        self.iop_matches_file = _env("IOP_MATCHES_FILE")
+        self.iop_matches_url = _env("IOP_MATCHES_URL")
+        # 천년의신화 NAS 서버(rts-arena-launcher deploy/mmyth-live)의 전적 기록 — 같은 matches.json 형식
+        self.mmyth_matches_file = _env("MMYTH_MATCHES_FILE")
+        self.mmyth_matches_url = _env("MMYTH_MATCHES_URL")
+        # 접속자: 통합런처 하트비트 유효 시간(초), 게임 서버 상태 확인 주기(초)
+        self.presence_ttl = int(_env("ARENA_PRESENCE_TTL", "150"))
+        self.online_poll_seconds = int(_env("ARENA_ONLINE_POLL_SECONDS", "15"))
         # 리플레이 시간과 로비 서버 기록 시간의 허용 차이(분)
         self.match_window_minutes = int(_env("ARENA_MATCH_WINDOW_MINUTES", "15"))
         self.site_name = _env("ARENA_SITE_NAME", "RTS ARENA")
@@ -39,6 +60,28 @@ class Config:
             "RAKMU_LAUNCHER_VERSION_URL",
             "https://raw.githubusercontent.com/japanoxx-afk/new-rakum/main/version.json")
 
+    def online_sources(self) -> dict:
+        """게임 키 -> 게임 서버 상태 URL (접속자 수). 환경변수 <KEY>_ONLINE_URL 을 모두 읽는다
+        (RAKMU_ONLINE_URL, SAMCHUN_ONLINE_URL, WANGGUN_ONLINE_URL …). 새 게임은 변수만 더하면 된다."""
+        out = {}
+        for name, value in sorted(os.environ.items()):
+            if name.endswith("_ONLINE_URL") and value.strip():
+                key = name[:-len("_ONLINE_URL")].lower()
+                if key.isidentifier():
+                    out[key] = value.strip()
+        # 나중에 더한 게임은 옛 스택 설정(Portainer 에 붙여 둔 compose)에 변수가 없을 수 있다 → 다른 게임 서버와 같은
+        # 호스트의 기본 포트로 채운다 (2026-12-05: 스택에 MMYTH_ONLINE_URL 이 없어 천년의신화 접속자가 '?' 로 보였다).
+        # 변수를 비워 두면(빈 값) 그 게임은 끈 것으로 본다.
+        hosts = [urllib.parse.urlsplit(u).hostname for u in out.values()]
+        host = next((h for h in hosts if h), None)
+        if host:
+            for key, tail in self.DEFAULT_ONLINE.items():
+                if key not in out and f"{key.upper()}_ONLINE_URL" not in os.environ:
+                    out[key] = f"http://{host}{tail}"
+        return out
+
+    DEFAULT_ONLINE = {"iop": ":6308/healthz", "mmyth": ":6113/healthz"}
+
     def install_url(self, game_key: str) -> str:
         return self.rakmu_install_url if game_key == "rakmu" else ""
 
@@ -46,11 +89,17 @@ class Config:
         """게임 키 -> (파일, URL). 로비/호환 서버 전적을 동기화할 게임들."""
         return {"rakmu": (self.rakmu_matches_file, self.rakmu_matches_url),
                 "samchun": (self.samchun_matches_file, self.samchun_matches_url),
-                "wanggun": (self.wanggun_matches_file, self.wanggun_matches_url)}
+                "wanggun": (self.wanggun_matches_file, self.wanggun_matches_url),
+                "iop": (self.iop_matches_file, self.iop_matches_url),
+                "mmyth": (self.mmyth_matches_file, self.mmyth_matches_url)}
 
     @property
     def db_path(self) -> Path:
         return self.data_dir / "arena.sqlite3"
+
+    @property
+    def reports_dir(self) -> Path:
+        return self.data_dir / "reports"
 
     @property
     def replay_dir(self) -> Path:
