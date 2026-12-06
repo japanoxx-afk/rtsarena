@@ -87,11 +87,25 @@ class Config:
 
     def lobby_sources(self) -> dict:
         """게임 키 -> (파일, URL). 로비/호환 서버 전적을 동기화할 게임들."""
-        return {"rakmu": (self.rakmu_matches_file, self.rakmu_matches_url),
-                "samchun": (self.samchun_matches_file, self.samchun_matches_url),
-                "wanggun": (self.wanggun_matches_file, self.wanggun_matches_url),
-                "iop": (self.iop_matches_file, self.iop_matches_url),
-                "mmyth": (self.mmyth_matches_file, self.mmyth_matches_url)}
+        out = {"rakmu": (self.rakmu_matches_file, self.rakmu_matches_url),
+               "samchun": (self.samchun_matches_file, self.samchun_matches_url),
+               "wanggun": (self.wanggun_matches_file, self.wanggun_matches_url),
+               "iop": (self.iop_matches_file, self.iop_matches_url),
+               "mmyth": (self.mmyth_matches_file, self.mmyth_matches_url)}
+        # 나중에 더한 게임은 옛 스택 설정(Portainer 에 붙여 둔 compose)에 변수가 없을 수 있다 → 라크무 파일과 같은 볼륨의
+        # <게임>-live/data/matches.json 으로 채운다 (2026-12-06: 스택에 MMYTH_MATCHES_FILE 이 없어 천년의신화 경기가 사이트에 안 들어왔다).
+        # 변수를 비워 두면(빈 값) 그 게임은 끈 것으로 본다.
+        rakmu = Path(self.rakmu_matches_file) if self.rakmu_matches_file else None
+        if rakmu is not None and rakmu.parent.name == "data" and rakmu.parent.parent.name.endswith("-live"):
+            root = rakmu.parent.parent.parent
+            for key in self.DEFAULT_MATCHES:
+                file, url = out[key]
+                if not file and not url and f"{key.upper()}_MATCHES_FILE" not in os.environ \
+                        and f"{key.upper()}_MATCHES_URL" not in os.environ:
+                    out[key] = (str(root / f"{key}-live" / "data" / "matches.json"), "")
+        return out
+
+    DEFAULT_MATCHES = ("samchun", "wanggun", "iop", "mmyth")
 
     @property
     def db_path(self) -> Path:

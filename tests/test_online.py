@@ -216,3 +216,21 @@ class OnlineSourceDefaultsTest(unittest.TestCase):
             self.assertNotIn("mmyth", Config().online_sources())
         with mock.patch.dict(os.environ, {}, clear=True):
             self.assertEqual(Config().online_sources(), {})
+
+
+class MatchesSourceDefaultsTest(unittest.TestCase):
+    def test_games_missing_from_an_old_stack_use_the_same_volume(self):
+        """옛 스택에 IOP·MMYTH_MATCHES_FILE 이 없어도 라크무 파일과 같은 볼륨의 <게임>-live 로 채운다 (2026-12-06)."""
+        from unittest import mock
+        from arena.config import Config
+        env = {"RAKMU_MATCHES_FILE": "/mnt/game-servers/rakmu-live/data/matches.json",
+               "SAMCHUN_MATCHES_FILE": "/x/samchun.json"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            src = Config().lobby_sources()
+            self.assertEqual(src["mmyth"], ("/mnt/game-servers/mmyth-live/data/matches.json", ""))
+            self.assertEqual(src["iop"], ("/mnt/game-servers/iop-live/data/matches.json", ""))
+            self.assertEqual(src["samchun"], ("/x/samchun.json", ""))
+        with mock.patch.dict(os.environ, {**env, "MMYTH_MATCHES_FILE": ""}, clear=True):
+            self.assertEqual(Config().lobby_sources()["mmyth"], ("", ""))      # 빈 값 = 끔
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(Config().lobby_sources()["mmyth"], ("", ""))
