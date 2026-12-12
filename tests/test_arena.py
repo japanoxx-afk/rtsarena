@@ -923,7 +923,8 @@ class MmythTests(unittest.TestCase):
             mmyth.parse_replay(bytes(broken))
 
 
-def make_eslreplay(players, recorded="2026-12-12T21:00:10", seconds=20 * 60, game_map="네트워크 128x128", net=1, salt=0, end=True):
+def make_eslreplay(players, recorded="2026-12-12T21:00:10", seconds=20 * 60, game_map="네트워크 128x128", net=1, salt=0, end=True,
+                   save=b""):
     """ESL 런처 native/esl_replay.c writeReplay 형식의 작은 .eslreplay. players = [(이름, 진영, 사람?)]."""
     import struct
     meta = {"FormatVersion": 1, "LauncherVersion": "0.5.8", "GameExeSha256": "ab" * 32, "Recorded": recorded,
@@ -931,7 +932,7 @@ def make_eslreplay(players, recorded="2026-12-12T21:00:10", seconds=20 * 60, gam
             "Players": [{"Slot": i, "Name": n, "Nation": nation, "Human": human} for i, (n, nation, human) in enumerate(players)]}
     head = json.dumps(meta, ensure_ascii=False).encode("utf-8")
     info = f"engine=2\nhashv=6\nstartTick=0\nlastTick=100\nnet={net}\ntickMs=60\nend=menu\n".encode()
-    body = b"".join(struct.pack("<II", tag, len(d)) + d for tag, d in ((1, b"save" + bytes([salt])), (2, b""), (3, b""), (4, info)))
+    body = b"".join(struct.pack("<II", tag, len(d)) + d for tag, d in ((1, b"save" + bytes([salt]) + save), (2, b""), (3, b""), (4, info)))
     return b"ESLRPL01" + struct.pack("<I", len(head)) + head + body + (struct.pack("<I", 0xFFFFFFFF) if end else b"")
 
 
@@ -996,3 +997,36 @@ class EslTests(unittest.TestCase):
         r = st.ingest("esl", make_eslreplay(two), "x.eslreplay")
         self.assertEqual(r.status, "created", r.message)                        # 서버 기록 없음 → 결과 미확인
         self.assertEqual([p["result"] for p in st.match("esl", r.match_hash)["players"]], [None, None])
+
+
+# 실제 경기(2026-12-12 23:36, 런처 0.5.10) 시작 세이브의 전투 설정 일부: … c8 00 00 00 | word 1(지도 파일 사용) | 파일 이름 | 0 …
+ESL_SAVE_WITH_MAP = (bytes.fromhex("05000000c80000000100") + "(2인,100X100)[ESL] 태극(太極).map".encode("cp949")
+                     + bytes(27) + b"@Gaa" + bytes(13) + b"Nyai")
+
+
+class EslMapNameTests(unittest.TestCase):
+    """맵 이름: 예전 런처의 '네트워크 100x100' 대신 시작 세이브의 사용자 지도 파일 이름 (2026-12-12 요청)."""
+
+    def test_map_name_from_the_start_save(self):
+        from arena.games import esl
+        two = [("Nyai", "명", True), ("aa", "명", True)]
+        info = esl.parse_replay(make_eslreplay(two, game_map="네트워크 100x100", save=ESL_SAVE_WITH_MAP))
+        self.assertEqual(info.map_name, "(2인,100X100)[ESL] 태극(太極)")
+        # 새 런처가 메타에 적은 이름은 그대로, 지도 파일 없이 한 경기(랜덤맵)는 메타 그대로
+        self.assertEqual(esl.parse_replay(make_eslreplay(two, game_map="독도", save=ESL_SAVE_WITH_MAP)).map_name, "독도")
+        self.assertEqual(esl.parse_replay(make_eslreplay(two, game_map="랜덤맵 100x100")).map_name, "랜덤맵 100x100")
+        self.assertEqual(esl.save_map_name(b"\x01\x00abc\x00"), "")
+
+    def test_backfill_old_matches(self):
+        from arena.games import esl
+        tmp = tempfile.mkdtemp()
+        db = Database(Path(tmp) / "a.sqlite3")
+        self.addCleanup(db.conn.close)
+        st = Store(db, Path(tmp) / "replays", None, 15, {"esl": FakeSource([])})
+        two = [("Nyai", "명", True), ("aa", "명", True)]
+        r = st.ingest("esl", make_eslreplay(two, game_map="네트워크 100x100", save=ESL_SAVE_WITH_MAP), "x.eslreplay")
+        with st.db.tx() as c:                      # 예전 사이트(0.8.4)가 저장한 모습으로 되돌린다
+            c.execute("UPDATE matches SET map_path='네트워크 100x100', map_name='네트워크 100x100'")
+        self.assertEqual(st.backfill_maps(), 1)
+        self.assertEqual(st.match("esl", r.match_hash)["map_name"], "(2인,100X100)[ESL] 태극(太極)")
+        self.assertEqual(st.backfill_maps(), 0)
