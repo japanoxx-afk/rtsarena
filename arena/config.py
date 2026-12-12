@@ -44,6 +44,9 @@ class Config:
         # 천년의신화 NAS 서버(rts-arena-launcher deploy/mmyth-live)의 전적 기록 — 같은 matches.json 형식
         self.mmyth_matches_file = _env("MMYTH_MATCHES_FILE")
         self.mmyth_matches_url = _env("MMYTH_MATCHES_URL")
+        # 임진록2+ ESL NAS 서버(esl-live esl_nas_server.py 1.1+)의 전적 기록 — 같은 matches.json 형식
+        self.esl_matches_file = _env("ESL_MATCHES_FILE")
+        self.esl_matches_url = _env("ESL_MATCHES_URL")
         # 접속자: 통합런처 하트비트 유효 시간(초), 게임 서버 상태 확인 주기(초)
         self.presence_ttl = int(_env("ARENA_PRESENCE_TTL", "150"))
         self.online_poll_seconds = int(_env("ARENA_ONLINE_POLL_SECONDS", "15"))
@@ -80,7 +83,7 @@ class Config:
                     out[key] = f"http://{host}{tail}"
         return out
 
-    DEFAULT_ONLINE = {"iop": ":6308/healthz", "mmyth": ":6113/healthz"}
+    DEFAULT_ONLINE = {"iop": ":6308/healthz", "mmyth": ":6113/healthz", "esl": ":6119/healthz"}
 
     def install_url(self, game_key: str) -> str:
         return self.rakmu_install_url if game_key == "rakmu" else ""
@@ -91,7 +94,8 @@ class Config:
                "samchun": (self.samchun_matches_file, self.samchun_matches_url),
                "wanggun": (self.wanggun_matches_file, self.wanggun_matches_url),
                "iop": (self.iop_matches_file, self.iop_matches_url),
-               "mmyth": (self.mmyth_matches_file, self.mmyth_matches_url)}
+               "mmyth": (self.mmyth_matches_file, self.mmyth_matches_url),
+               "esl": (self.esl_matches_file, self.esl_matches_url)}
         # 나중에 더한 게임은 옛 스택 설정(Portainer 에 붙여 둔 compose)에 변수가 없을 수 있다 → 라크무 파일과 같은 볼륨의
         # <게임>-live/data/matches.json 으로 채운다 (2026-12-06: 스택에 MMYTH_MATCHES_FILE 이 없어 천년의신화 경기가 사이트에 안 들어왔다).
         # 변수를 비워 두면(빈 값) 그 게임은 끈 것으로 본다.
@@ -105,7 +109,7 @@ class Config:
                     out[key] = (str(root / f"{key}-live" / "data" / "matches.json"), "")
         return out
 
-    DEFAULT_MATCHES = ("samchun", "wanggun", "iop", "mmyth")
+    DEFAULT_MATCHES = ("samchun", "wanggun", "iop", "mmyth", "esl")
 
     @property
     def db_path(self) -> Path:

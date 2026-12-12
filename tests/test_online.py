@@ -212,6 +212,7 @@ class OnlineSourceDefaultsTest(unittest.TestCase):
                "IOP_ONLINE_URL": "http://host.docker.internal:6308/healthz"}
         with mock.patch.dict(os.environ, env, clear=True):
             self.assertEqual(Config().online_sources()["mmyth"], "http://host.docker.internal:6113/healthz")
+            self.assertEqual(Config().online_sources()["esl"], "http://host.docker.internal:6119/healthz")
         with mock.patch.dict(os.environ, {**env, "MMYTH_ONLINE_URL": ""}, clear=True):
             self.assertNotIn("mmyth", Config().online_sources())
         with mock.patch.dict(os.environ, {}, clear=True):
@@ -229,6 +230,7 @@ class MatchesSourceDefaultsTest(unittest.TestCase):
             src = Config().lobby_sources()
             self.assertEqual(src["mmyth"], ("/mnt/game-servers/mmyth-live/data/matches.json", ""))
             self.assertEqual(src["iop"], ("/mnt/game-servers/iop-live/data/matches.json", ""))
+            self.assertEqual(src["esl"], ("/mnt/game-servers/esl-live/data/matches.json", ""))
             self.assertEqual(src["samchun"], ("/x/samchun.json", ""))
         with mock.patch.dict(os.environ, {**env, "MMYTH_MATCHES_FILE": ""}, clear=True):
             self.assertEqual(Config().lobby_sources()["mmyth"], ("", ""))      # 빈 값 = 끔

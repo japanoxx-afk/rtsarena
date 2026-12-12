@@ -40,6 +40,8 @@ services:
       IOP_MATCHES_FILE: ${IOP_MATCHES_FILE:-/mnt/game-servers/iop-live/data/matches.json}
       # 천년의신화 NAS 서버(mmyth 스택) 전적 — 같은 볼륨. 서버를 아직 안 올렸으면 '파일 없음' 경고만 남고 사이트는 정상
       MMYTH_MATCHES_FILE: ${MMYTH_MATCHES_FILE:-/mnt/game-servers/mmyth-live/data/matches.json}
+      # 임진록2+ ESL NAS 서버(esl 스택, 서버 1.1+) 전적 — 같은 볼륨. 서버를 아직 안 올렸으면 '파일 없음' 경고만 남고 사이트는 정상
+      ESL_MATCHES_FILE: ${ESL_MATCHES_FILE:-/mnt/game-servers/esl-live/data/matches.json}
       # 실시간 접속자 (통합런처 상단·게임 아이콘에 표시, deploy/ONLINE.md): 각 게임 서버의 상태 JSON.
       # host.docker.internal = 이 VM (아래 extra_hosts). 새 게임은 <KEY>_ONLINE_URL 한 줄만 더한다.
       RAKMU_ONLINE_URL: ${RAKMU_ONLINE_URL:-http://host.docker.internal:30011/online}        # 라크무 server 0.9025+
@@ -47,6 +49,7 @@ services:
       WANGGUN_ONLINE_URL: ${WANGGUN_ONLINE_URL:-http://host.docker.internal:9010/healthz}    # 태조왕건
       IOP_ONLINE_URL: ${IOP_ONLINE_URL:-http://host.docker.internal:6308/healthz}            # 임팩트 오브 파워 (iop 스택)
       MMYTH_ONLINE_URL: ${MMYTH_ONLINE_URL:-http://host.docker.internal:6113/healthz}        # 천년의신화 (mmyth 스택)
+      ESL_ONLINE_URL: ${ESL_ONLINE_URL:-http://host.docker.internal:6119/healthz}            # 임진록2+ ESL (esl 스택)
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:

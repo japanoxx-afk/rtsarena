@@ -19,7 +19,7 @@ from . import chat as chatmod
 from . import games, online
 from .config import Config
 from .db import Database
-from .games import rakmu, wanggun
+from .games import esl, rakmu, wanggun
 from .launcher_info import LauncherInfo
 from .rakmu_server import RakmuServerSource
 from . import mirror as mirror_mod
@@ -542,6 +542,13 @@ def page_download(cfg, game, launcher: dict | None = None) -> str:
 <ul class="dlnote">
 <li>맨 위 버전의 런처 exe 를 받습니다. 런처의 IP 칸에 서버 주소를 넣고 <b>IP 적용</b> 을 누르면 인터넷 서버로 접속합니다.</li>
 <li>사람끼리 한 대전은 게임이 끝나면 1분 안에 이 사이트 전적에 올라옵니다 (리플레이는 아직 미지원).</li>
+</ul></div>"""
+    if game.key == "esl":
+        sections += f"""<div class="dlbox"><h2 class="dlh">최신 런처</h2>
+<a class="dlbtn" href="{esl.RELEASES_URL}" target="_blank" rel="noopener">⬇ 임진록2+ ESL 런처 (GitHub 릴리스)</a>
+<ul class="dlnote">
+<li><code>ESLLauncher.exe</code> 를 게임 폴더에 두고 실행합니다. 이미 설치했다면 런처를 켜기만 해도 자동으로 업데이트됩니다.</li>
+<li>HQNET 인터넷 대전의 승패는 게임이 끝나면 1~2분 안에 이 사이트 전적에 올라오고, 리플레이는 런처가 자동으로 올립니다.</li>
 </ul></div>"""
     url = cfg.install_url(game.key)
     if url and urllib.parse.urlsplit(url).scheme in ("http", "https"):

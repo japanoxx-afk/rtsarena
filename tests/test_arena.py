@@ -921,3 +921,78 @@ class MmythTests(unittest.TestCase):
         broken[-1] ^= 1
         with self.assertRaises(mmyth.ReplayError):
             mmyth.parse_replay(bytes(broken))
+
+
+def make_eslreplay(players, recorded="2026-12-12T21:00:10", seconds=20 * 60, game_map="네트워크 128x128", net=1, salt=0, end=True):
+    """ESL 런처 native/esl_replay.c writeReplay 형식의 작은 .eslreplay. players = [(이름, 진영, 사람?)]."""
+    import struct
+    meta = {"FormatVersion": 1, "LauncherVersion": "0.5.7", "GameExeSha256": "ab" * 32, "Recorded": recorded,
+            "Map": game_map, "DurationSeconds": seconds, "Ticks": seconds * 1000 // 60,
+            "Players": [{"Slot": i, "Name": n, "Nation": nation, "Human": human} for i, (n, nation, human) in enumerate(players)]}
+    head = json.dumps(meta, ensure_ascii=False).encode("utf-8")
+    info = f"engine=2\nhashv=6\nstartTick=0\nlastTick=100\nnet={net}\ntickMs=60\nend=menu\n".encode()
+    body = b"".join(struct.pack("<II", tag, len(d)) + d for tag, d in ((1, b"save" + bytes([salt])), (2, b""), (3, b""), (4, info)))
+    return b"ESLRPL01" + struct.pack("<I", len(head)) + head + body + (struct.pack("<I", 0xFFFFFFFF) if end else b"")
+
+
+class EslTests(unittest.TestCase):
+    """드롭박스 임진록2+ ESL: ESL NAS 서버(HQnet 로비) matches.json → 리더보드·전적기록, ESL 런처 .eslreplay 업로드."""
+    RAW = [{"id": "8f2c", "time": "2026-12-12 21:20:30", "started": "2026-12-12 20:58:00", "room": "조선 vs 일본",
+            "map": "", "game": "syw2plus_esl", "players": ["이순신", "가토"],
+            "results": {"이순신": {"code": 1, "at": "x", "score": 15}, "가토": {"code": 2, "at": "x", "score": 6, "dis": True}}}]
+
+    def store(self, raw=None):
+        tmp = tempfile.mkdtemp()
+        db = Database(Path(tmp) / "a.sqlite3")
+        self.addCleanup(db.conn.close)
+        return Store(db, Path(tmp) / "replays", None, 15, {"esl": FakeSource(self.RAW if raw is None else raw)})
+
+    def test_import_and_pages(self):
+        from arena import web
+        from arena.games import esl, get
+        st = self.store()
+        self.assertIs(get("esl").module, esl)
+        s = st.import_server_records("esl")
+        self.assertEqual((s["created"], s["results"]), (1, 1))
+        self.assertEqual({r["name"]: (r["w"], r["l"]) for r in st.leaderboard("esl")}, {"이순신": (1, 0), "가토": (0, 1)})
+        self.assertIn("조선 vs 일본", web.page_matches(Config(), st, get("esl"), {}))
+        page = web.page_download(Config(), get("esl"))
+        self.assertIn("자동으로 올립니다", page)
+        self.assertIn(esl.RELEASES_URL, page)
+        with mock.patch.dict(os.environ, {"ESL_MATCHES_FILE": "/x/e.json"}):
+            self.assertEqual(Config().lobby_sources()["esl"], ("/x/e.json", ""))
+
+    def test_replay_upload_attaches_to_server_match(self):
+        """Recorded = 기록 시작(현지 KST) + 경기 시간 = 끝 → 서버 경기(첫 결과 시각)에 붙고 진영·맵을 채운다."""
+        from arena import web
+        from arena.games import get
+        st = self.store()
+        st.import_server_records("esl")
+        players = [("이순신", "조선", True), ("가토", "일본", True), ("컴퓨터", "명", False)]
+        a = make_eslreplay(players)
+        b = make_eslreplay(players, recorded="2026-12-12T21:00:12", salt=1)
+        r1 = st.ingest("esl", a, "20261212-210010.eslreplay", "이순신")
+        self.assertEqual((r1.ok, r1.status), (True, "merged"), r1.message)
+        self.assertEqual(st.ingest("esl", b, "b.eslreplay", "가토").match_hash, r1.match_hash)
+        self.assertEqual(st.ingest("esl", a, "again.eslreplay").status, "duplicate")
+        m = st.match("esl", r1.match_hash)
+        self.assertEqual(len(m["replays"]), 2)
+        self.assertEqual({p["name"]: (p["result"], p["race"]) for p in m["players"]},
+                         {"이순신": ("win", 0), "가토": ("lose", 1)})
+        self.assertEqual((m["map_name"], int(m["duration"])), ("네트워크 128x128", 20 * 60))
+        self.assertIn("일본", web.page_matches(Config(), st, get("esl"), {}))
+
+    def test_single_player_and_broken_files_are_rejected(self):
+        from arena.games import esl
+        st = self.store([])
+        two = [("이순신", "조선", True), ("가토", "일본", True)]
+        self.assertEqual(st.ingest("esl", make_eslreplay(two, net=0, game_map="혼자하기 64x64"), "s.eslreplay").status,
+                         "rejected")                                           # 혼자하기
+        self.assertEqual(st.ingest("esl", make_eslreplay([("이순신", "조선", True), ("컴퓨터", "일본", False)]),
+                                   "c.eslreplay").status, "rejected")         # 컴퓨터전
+        self.assertEqual(st.ingest("esl", b"x", "a.eslreplay").status, "rejected")
+        with self.assertRaises(esl.ReplayError):
+            esl.parse_replay(make_eslreplay(two, end=False))                   # 끝 표시 없음 = 비정상 종료
+        r = st.ingest("esl", make_eslreplay(two), "x.eslreplay")
+        self.assertEqual(r.status, "created", r.message)                        # 서버 기록 없음 → 결과 미확인
+        self.assertEqual([p["result"] for p in st.match("esl", r.match_hash)["players"]], [None, None])
