@@ -926,7 +926,7 @@ class MmythTests(unittest.TestCase):
 def make_eslreplay(players, recorded="2026-12-12T21:00:10", seconds=20 * 60, game_map="네트워크 128x128", net=1, salt=0, end=True):
     """ESL 런처 native/esl_replay.c writeReplay 형식의 작은 .eslreplay. players = [(이름, 진영, 사람?)]."""
     import struct
-    meta = {"FormatVersion": 1, "LauncherVersion": "0.5.7", "GameExeSha256": "ab" * 32, "Recorded": recorded,
+    meta = {"FormatVersion": 1, "LauncherVersion": "0.5.8", "GameExeSha256": "ab" * 32, "Recorded": recorded,
             "Map": game_map, "DurationSeconds": seconds, "Ticks": seconds * 1000 // 60,
             "Players": [{"Slot": i, "Name": n, "Nation": nation, "Human": human} for i, (n, nation, human) in enumerate(players)]}
     head = json.dumps(meta, ensure_ascii=False).encode("utf-8")

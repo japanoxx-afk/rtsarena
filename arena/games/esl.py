@@ -8,7 +8,7 @@
 서버는 HQnet 판정이 끝난 판 가운데 승자와 패자가 모두 있는 경기만 적는다 (무효·혼자 한 판·승리 보고만 있는 판은 빠진다).
 "dis" = 결과를 보내지 않고 나가 서버가 패배로 적은 사람. 맵·진영은 서버가 모른다 → 리플레이가 붙으면 채운다.
 
-리플레이: ESL 런처(japanoxx-afk/esl 0.5.7+)가 인터넷 대전 뒤 .eslreplay 를 POST /api/esl/replays 로 올린다 (parse_replay).
+리플레이: ESL 런처(japanoxx-afk/esl 0.5.8+)가 인터넷 대전 뒤 .eslreplay 를 POST /api/esl/replays 로 올린다 (parse_replay).
 형식 (esl docs/REPLAY.md, native/esl_replay.c writeReplay):
   b"ESLRPL01", uint32 메타 길이(≤64KiB), 메타 JSON(UTF-8),
   섹션 반복 [uint32 태그, uint32 길이, 데이터] (1 시작 세이브, 2 명령, 3 해시, 4 기록 정보 텍스트 "net=1" 등),
