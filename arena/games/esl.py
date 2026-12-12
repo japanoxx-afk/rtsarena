@@ -1,0 +1,164 @@
+"""임진록2+ 조선의반격 ESL ([ESL]Syw2plus.exe) — ESL NAS 서버(HQnet 로비, esl-live esl_nas_server.py 1.1+) 전적.
+
+경기·승패는 NAS 서버가 쓰는 data/matches.json 에서 온다 (천년의신화 서버와 같은 형식, arena/rakmu_server.py ServerRecord):
+
+  [{"id": "<HQnet match_id>", "time": "첫 결과 시각(KST)", "started": "방 생성 시각", "room": "방 제목", "map": "",
+    "game": "syw2plus_esl", "players": ["계정", ...], "results": {"계정": {"code": 1|2, "at": "...", "score": 0~15, "dis"?: true}}}]
+
+서버는 HQnet 판정이 끝난 판 가운데 승자와 패자가 모두 있는 경기만 적는다 (무효·혼자 한 판·승리 보고만 있는 판은 빠진다).
+"dis" = 결과를 보내지 않고 나가 서버가 패배로 적은 사람. 맵·진영은 서버가 모른다 → 리플레이가 붙으면 채운다.
+
+리플레이: ESL 런처(japanoxx-afk/esl 0.5.8+)가 인터넷 대전 뒤 .eslreplay 를 POST /api/esl/replays 로 올린다 (parse_replay).
+형식 (esl docs/REPLAY.md, native/esl_replay.c writeReplay):
+  b"ESLRPL01", uint32 메타 길이(≤64KiB), 메타 JSON(UTF-8),
+  섹션 반복 [uint32 태그, uint32 길이, 데이터] (1 시작 세이브, 2 명령, 3 해시, 4 기록 정보 텍스트 "net=1" 등),
+  uint32 0xFFFFFFFF (끝 표시 — 없으면 비정상 종료 기록)
+  메타: FormatVersion 1, Recorded(기록 시작, 게임 PC 의 현지 시각), Map("네트워크 WxH" 등), DurationSeconds,
+        Players[{Slot, Name, Nation "조선"|"일본"|"명", Human}]
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import struct
+from dataclasses import dataclass, field
+
+KEY = "esl"
+TITLE = "임진록2+ ESL"
+EXT = ".eslreplay"
+HAS_REPLAYS = True
+MAX_REPLAY_BYTES = 32 * 1024 * 1024
+RULE_NOTE = "임진록2+ ESL 인터넷 대전 승·패 보고 기준 (무효·관전·상대 없는 경기 제외)"
+RELEASES_URL = "https://github.com/japanoxx-afk/esl/releases/latest"
+
+RACES = ("조선", "일본", "명")
+RACE_COLORS = ("#4a90e2", "#d9534f", "#e0b040")
+RACE_LETTERS = ("조", "일", "명")
+UNKNOWN_MAP = "맵 정보 없음"
+
+MAGIC = b"ESLRPL01"
+TAG_END = 0xFFFFFFFF
+TAG_START, TAG_CMDS, TAG_HASHES, TAG_INFO = 1, 2, 3, 4
+
+
+class ReplayError(ValueError):
+    """리플레이를 받을 수 없음 (메시지는 런처에 그대로 보여 준다)."""
+
+
+@dataclass
+class PlayerInfo:
+    index: int
+    name: str
+    race: int | None = None
+
+
+@dataclass
+class ReplayInfo:
+    start: dt.datetime
+    end: dt.datetime
+    map_path: str
+    duration: float
+    players: list = field(default_factory=list)
+    net: bool | None = None
+
+    @property
+    def map_name(self) -> str:
+        return map_display(self.map_path)
+
+    @property
+    def date(self) -> str:
+        return self.start.isoformat(timespec="seconds")
+
+
+def race_name(race) -> str:
+    return RACES[race] if isinstance(race, int) and 0 <= race < len(RACES) else "기타"
+
+
+def map_display(path: str) -> str:
+    return (path or "").strip() or UNKNOWN_MAP
+
+
+def map_catalog() -> list[dict]:
+    return []
+
+
+def map_info(name: str):
+    return None
+
+
+def map_image(name: str) -> str:
+    return ""
+
+
+def _sections(data: bytes, pos: int) -> dict:
+    out = {}
+    while True:
+        if pos + 4 > len(data):
+            raise ReplayError("리플레이 파일이 잘렸습니다 (게임이 비정상 종료된 기록)")
+        (tag,) = struct.unpack_from("<I", data, pos)
+        pos += 4
+        if tag == TAG_END:
+            break
+        if pos + 4 > len(data):
+            raise ReplayError("리플레이 파일이 잘렸습니다")
+        (n,) = struct.unpack_from("<I", data, pos)
+        pos += 4
+        if pos + n > len(data):
+            raise ReplayError("리플레이 데이터 크기가 올바르지 않습니다")
+        out.setdefault(tag, data[pos:pos + n])
+        pos += n
+    if pos != len(data):
+        raise ReplayError("리플레이 파일 끝에 알 수 없는 자료가 있습니다")
+    return out
+
+
+def parse_replay(data: bytes, filename: str = "") -> ReplayInfo:
+    if len(data) > MAX_REPLAY_BYTES:
+        raise ReplayError("리플레이 파일이 너무 큽니다")
+    if not data.startswith(MAGIC) or len(data) < 12:
+        raise ReplayError("임진록2+ ESL 리플레이(.eslreplay) 형식이 아닙니다")
+    (n,) = struct.unpack_from("<I", data, 8)
+    if n < 2 or n > 65536 or 12 + n > len(data):
+        raise ReplayError("리플레이 정보 크기가 올바르지 않습니다")
+    try:
+        meta = json.loads(data[12:12 + n].decode("utf-8"))
+    except ValueError:
+        raise ReplayError("리플레이 정보를 읽을 수 없습니다") from None
+    if not isinstance(meta, dict) or meta.get("FormatVersion") != 1:
+        raise ReplayError("지원하지 않는 리플레이 형식입니다")
+    sections = _sections(data, 12 + n)
+    if not sections.get(TAG_START):
+        raise ReplayError("리플레이에 시작 상태가 없습니다")
+    try:
+        start = dt.datetime.fromisoformat(str(meta["Recorded"]).strip()[:19])
+        duration = float(meta.get("DurationSeconds") or 0)
+    except (KeyError, TypeError, ValueError):
+        raise ReplayError("리플레이 정보가 올바르지 않습니다") from None
+    if start.tzinfo is not None:                # 런처는 현지 시각(KST)을 쓴다 — 혹시 시간대가 붙어 오면 KST 로
+        start = start.astimezone(dt.timezone(dt.timedelta(hours=9))).replace(tzinfo=None)
+    if not 0 <= duration <= 48 * 3600:
+        duration = 0.0
+    net = None
+    for line in sections.get(TAG_INFO, b"").decode("ascii", "replace").splitlines():
+        k, _, v = line.partition("=")
+        if k.strip() == "net":
+            net = v.strip() == "1"
+    players, seen = [], set()
+    for p in meta.get("Players") or []:
+        if not isinstance(p, dict) or p.get("Human") is not True:
+            continue
+        slot, name = p.get("Slot"), str(p.get("Name") or "").strip()[:40]
+        if not isinstance(slot, int) or not 0 <= slot < 8:
+            continue
+        if not name or name.lower() in seen or any(ord(c) < 32 for c in name):
+            continue
+        seen.add(name.lower())
+        nation = str(p.get("Nation") or "")
+        players.append(PlayerInfo(slot, name, RACES.index(nation) if nation in RACES else None))
+    return ReplayInfo(start=start, end=start + dt.timedelta(seconds=int(duration)),
+                      map_path=str(meta.get("Map") or "").strip()[:64], duration=duration, players=players, net=net)
+
+
+def is_multiplayer(info: ReplayInfo) -> bool:
+    """네트워크 경기이고 사람이 둘 이상 (혼자하기·시나리오·컴퓨터전은 저장하지 않는다)."""
+    return info.net is not False and len(info.players) >= 2
