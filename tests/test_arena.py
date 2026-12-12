@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import sqlite3
+import struct
 import sys
 import tempfile
 import threading
@@ -998,6 +999,45 @@ class EslTests(unittest.TestCase):
         self.assertEqual(web.rank_badge("rakmu", "가토"), "")
         self.assertEqual([hqrank.tier(i)[0] for i in (0, 3, 4, 8, 9, 12, 15, 19)],
                          ["enl", "enl", "nco", "nco", "co", "fo", "gen", "mar"])
+
+    def test_map_previews(self):
+        """cusmap 지도 파일에서 그린 미리보기: 경기 맵 이름(지도 파일 이름) → 그림·인원·크기, 맵통계에 표시."""
+        from arena import web
+        from arena.games import esl, get
+        info = esl.map_info("(2인,100X100)[ESL] 태극(太極)")
+        self.assertEqual((info["players"], info["size"]), (2, [100, 100]))
+        self.assertIs(esl.map_info("(2인,100x100)[esl] 태극(太極)"), info)     # 대소문자만 다르면 같은 맵
+        img = esl.map_image(info["name"])
+        self.assertTrue(img.startswith("/static/maps/esl/"))
+        self.assertTrue((web.STATIC / img[len("/static/"):]).is_file())
+        self.assertEqual(esl.map_image("없는 맵"), "")
+        for m in esl.map_catalog():                                         # 목록의 그림이 모두 있다
+            self.assertTrue((web.STATIC / "maps" / "esl" / m["image"]).is_file(), m["name"])
+        raw = [dict(self.RAW[0], map=info["name"])]
+        st = self.store(raw)
+        st.import_server_records("esl")
+        frag = web.map_detail(st, get("esl"), info["name"])
+        self.assertIn(img, frag)
+        self.assertIn("2인 · 100×100", frag)
+        self.assertIn(img, web.page_maps(Config(), st, get("esl"), {}))
+
+    def test_map_preview_renderer(self):
+        """지도 파일 형식: +136 인원, +140/+142 크기, +144676 칸 속성 [가로][세로] → 마름모 그림."""
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import render_esl_map_previews as r
+        data = bytearray(r.MAP_BYTES)
+        struct.pack_into("<iHH", data, 136, 3, 4, 2)
+        struct.pack_into("<H", data, r.ATTR + (3 * r.GRID + 0) * 2, 2)    # 칸 (x=3, y=0) = 물
+        players, w, h, tiles = r.read(bytes(data))
+        self.assertEqual((players, w, h, tiles.size), (3, 4, 2, (2, 4)))
+        self.assertEqual(tiles.getpixel((0, 3)), r.color(2))
+        img = r.iso(tiles, w, h, out_w=60)
+        self.assertEqual(img.size, (60, 60))
+        # (x=3, y=0) 은 오른쪽 꼭짓점 쪽: 화면 ((3−0+h)·tw/2 …) — 오른쪽 절반에 물 색이 있다
+        right = [img.getpixel((x, y)) for x in range(30, 60) for y in range(60)]
+        self.assertIn(r.color(2), right)
+        with self.assertRaises(ValueError):
+            r.read(b"x")
 
     def test_rank_sources(self):
         with mock.patch.dict(os.environ, {"ESL_MATCHES_FILE": "/x/esl-live/data/matches.json"}):

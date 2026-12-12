@@ -451,9 +451,11 @@ def map_detail(store, game, name: str) -> str:
     pic = f'<img src="{img}" alt="{e(name)} 미리보기">' if img else '<span class="mxnoimg">미리보기 없음</span>'
     facts = ""
     if info:
-        facts = " · ".join([f'{info["players"]}인', e(info["tileset"]), f'{info["size"][0]}×{info["size"][1]}',
-                            f'금광 {info["gold"]}', f'우물 {info["wells"]}'])
-        if not info.get("official"):
+        parts = [f'{info["players"]}인' if info.get("players") else "", e(info.get("tileset") or ""),
+                 f'{info["size"][0]}×{info["size"][1]}' if info.get("size") else "",
+                 f'금광 {info["gold"]}' if "gold" in info else "", f'우물 {info["wells"]}' if "wells" in info else ""]
+        facts = " · ".join(p for p in parts if p)
+        if "official" in info and not info["official"]:
             facts += " · 추가 맵"
 
     # ---- 종족별 승률 (행 = 내 종족, 열 = 상대 종족)
