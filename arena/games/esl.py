@@ -13,13 +13,18 @@
   b"ESLRPL01", uint32 메타 길이(≤64KiB), 메타 JSON(UTF-8),
   섹션 반복 [uint32 태그, uint32 길이, 데이터] (1 시작 세이브, 2 명령, 3 해시, 4 기록 정보 텍스트 "net=1" 등),
   uint32 0xFFFFFFFF (끝 표시 — 없으면 비정상 종료 기록)
-  메타: FormatVersion 1, Recorded(기록 시작, 게임 PC 의 현지 시각), Map("네트워크 WxH" 등), DurationSeconds,
+  메타: FormatVersion 1, Recorded(기록 시작, 게임 PC 의 현지 시각), Map, DurationSeconds,
         Players[{Slot, Name, Nation "조선"|"일본"|"명", Human}]
+
+맵 이름: 런처 0.5.12 까지는 메타 Map 에 "네트워크 WxH" 처럼 모드와 크기만 적었다. 사용자 지도(cusmap\*.map)로 한 경기는
+시작 세이브에 게임의 전투 설정(0x632C9C)이 들어 있고, 그 안의 word 1(지도 파일 사용) 바로 뒤가 CP949 파일 이름
+("(2인,100X100)[ESL] 태극(太極).map")이다 → 그 이름을 쓴다 (save_map_name). 런처 0.5.13+ 는 메타 Map 에 직접 적는다.
 """
 from __future__ import annotations
 
 import datetime as dt
 import json
+import re
 import struct
 from dataclasses import dataclass, field
 
@@ -90,6 +95,20 @@ def map_image(name: str) -> str:
     return ""
 
 
+# 예전 런처가 메타 Map 에 적던 '모드 + 크기' 이름. 이런 경기는 시작 세이브의 지도 파일 이름으로 바꾼다 (Store.backfill_maps).
+GENERIC_MAP_PREFIXES = ("네트워크 ", "혼자하기 ", "랜덤맵 ")
+_SAVE_MAP = re.compile(rb"\x01\x00([^\x00-\x1f]{1,59}?\.[mM][aA][pP])\x00")
+
+
+def save_map_name(start: bytes) -> str:
+    """시작 세이브의 사용자 지도 파일 이름 (확장자 뺌). 없으면 ""."""
+    m = _SAVE_MAP.search(start)
+    if not m:
+        return ""
+    name = m.group(1).decode("cp949", "replace")[:-4].strip()
+    return "" if "\ufffd" in name or "\\" in name or "/" in name else name[:64]
+
+
 def _sections(data: bytes, pos: int) -> dict:
     out = {}
     while True:
@@ -155,8 +174,11 @@ def parse_replay(data: bytes, filename: str = "") -> ReplayInfo:
         seen.add(name.lower())
         nation = str(p.get("Nation") or "")
         players.append(PlayerInfo(slot, name, RACES.index(nation) if nation in RACES else None))
+    game_map = str(meta.get("Map") or "").strip()[:64]
+    if not game_map or game_map.startswith(GENERIC_MAP_PREFIXES):
+        game_map = save_map_name(sections[TAG_START]) or game_map
     return ReplayInfo(start=start, end=start + dt.timedelta(seconds=int(duration)),
-                      map_path=str(meta.get("Map") or "").strip()[:64], duration=duration, players=players, net=net)
+                      map_path=game_map, duration=duration, players=players, net=net)
 
 
 def is_multiplayer(info: ReplayInfo) -> bool:

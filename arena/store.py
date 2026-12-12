@@ -404,6 +404,34 @@ class Store:
                                               (p.race, r["match_id"], p.name.lower())).rowcount
         return done
 
+    def backfill_maps(self) -> int:
+        """맵 이름을 '모드 + 크기' 로만 적던 예전 리플레이(게임 모듈의 GENERIC_MAP_PREFIXES)를 다시 읽어 실제 맵 이름으로 바꾼다
+        (시작할 때). 바꾼 경기 수를 돌려준다."""
+        done = 0
+        for g in games.GAMES:
+            mod = g.module
+            prefixes = getattr(mod, "GENERIC_MAP_PREFIXES", None) if mod else None
+            if not prefixes:
+                continue
+            cond = " OR ".join("m.map_name LIKE ?" for _ in prefixes)
+            rows = self.db.q(
+                "SELECT r.match_id, r.stored_path, m.map_name FROM replays r JOIN matches m ON m.id=r.match_id AND m.game=?"
+                f" WHERE ({cond}) ORDER BY r.match_id, r.duration DESC", (g.key, *(p + "%" for p in prefixes)))
+            seen = set()
+            for r in rows:
+                if r["match_id"] in seen:
+                    continue
+                try:
+                    info = mod.parse_replay((self.replay_dir / r["stored_path"]).read_bytes())
+                except (OSError, ValueError):
+                    continue
+                if info.map_path and info.map_name != r["map_name"] and not info.map_path.startswith(prefixes):
+                    with self.db.tx() as c:
+                        c.execute("UPDATE matches SET map_path=?, map_name=? WHERE id=?", (info.map_path, info.map_name, r["match_id"]))
+                    seen.add(r["match_id"])
+                    done += 1
+        return done
+
     def backfill_player_stats(self) -> int:
         """지표 열이 생기기 전에 올라온 리플레이를 다시 읽어 채운다 (시작할 때 한 번)."""
         rows = self.db.q(
