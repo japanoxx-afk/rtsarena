@@ -963,6 +963,51 @@ class EslTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"ESL_MATCHES_FILE": "/x/e.json"}):
             self.assertEqual(Config().lobby_sources()["esl"], ("/x/e.json", ""))
 
+    def test_hqnet_rank_badges(self):
+        """ESL NAS 서버의 ranks.json → 리더보드·전적·프로필에 HQnet 계급 배지 (게임 화면과 같은 값)."""
+        from arena import hqrank, web
+        from arena.games import get
+        st = self.store()
+        st.import_server_records("esl")
+        tmp = Path(tempfile.mkdtemp())
+        rf = tmp / "ranks.json"
+        rf.write_text(json.dumps({"season": 2026, "players": {
+            "이순신": {"rank": 19, "title": "원수", "score": 10500}, "가토": {"rank": 3, "title": "병장", "score": 700},
+            "<b>": {"rank": 99, "title": "x"}}}, ensure_ascii=False), encoding="utf-8")
+        self.addCleanup(web.RANKS.clear)
+        web.RANKS.clear()
+        web.RANKS["esl"] = hqrank.RankFile(rf)
+        board = web.page_leaderboard(Config(), st, get("esl"), {})
+        self.assertIn('class="hqrk hqrk-mar"', board)
+        self.assertIn("병장", board)
+        self.assertIn("HQnet 계급", board)
+        self.assertIn('hqrk-enl', web.page_matches(Config(), st, get("esl"), {}))
+        prof = web.page_player(Config(), st, get("esl"), "가토", {})
+        self.assertIn("종합승점 <b>700</b>", prof)
+        self.assertIsNone(web.hq_rank("esl", "<b>"))              # 범위 밖 계급은 버린다
+        self.assertEqual(web.hq_rank("esl", "이순신".upper())["title"], "원수")
+        # 파일이 바뀌면 다시 읽는다, 없어지면 배지를 뗀다
+        rf.write_text(json.dumps({"season": 2026, "players": {"가토": {"rank": 4, "title": "하사", "score": 930}}},
+                                 ensure_ascii=False), encoding="utf-8")
+        os.utime(rf, ns=(1, 2_000_000_000))
+        self.assertEqual(web.hq_rank("esl", "가토")["title"], "하사")
+        self.assertIsNone(web.hq_rank("esl", "이순신"))
+        rf.unlink()
+        self.assertEqual(web.rank_badge("esl", "가토"), "")
+        # 다른 게임에는 계급이 없다
+        self.assertEqual(web.rank_badge("rakmu", "가토"), "")
+        self.assertEqual([hqrank.tier(i)[0] for i in (0, 3, 4, 8, 9, 12, 15, 19)],
+                         ["enl", "enl", "nco", "nco", "co", "fo", "gen", "mar"])
+
+    def test_rank_sources(self):
+        with mock.patch.dict(os.environ, {"ESL_MATCHES_FILE": "/x/esl-live/data/matches.json"}):
+            os.environ.pop("ESL_RANKS_FILE", None)
+            self.assertEqual(Config().rank_sources(), {"esl": "/x/esl-live/data/ranks.json"})
+        with mock.patch.dict(os.environ, {"ESL_MATCHES_FILE": "/x/m.json", "ESL_RANKS_FILE": "/y/r.json"}):
+            self.assertEqual(Config().rank_sources(), {"esl": "/y/r.json"})
+        with mock.patch.dict(os.environ, {"ESL_MATCHES_FILE": "/x/m.json", "ESL_RANKS_FILE": ""}):
+            self.assertEqual(Config().rank_sources(), {})
+
     def test_replay_upload_attaches_to_server_match(self):
         """Recorded = 기록 시작(현지 KST) + 경기 시간 = 끝 → 서버 경기(첫 결과 시각)에 붙고 진영·맵을 채운다."""
         from arena import web

@@ -47,6 +47,7 @@ class Config:
         # 임진록2+ ESL NAS 서버(esl-live esl_nas_server.py 1.1+)의 전적 기록 — 같은 matches.json 형식
         self.esl_matches_file = _env("ESL_MATCHES_FILE")
         self.esl_matches_url = _env("ESL_MATCHES_URL")
+        # HQnet 계급표: ESL_RANKS_FILE (없으면 ESL matches.json 옆의 ranks.json — esl_nas_server.py 1.2+ 가 쓴다)
         # 접속자: 통합런처 하트비트 유효 시간(초), 게임 서버 상태 확인 주기(초)
         self.presence_ttl = int(_env("ARENA_PRESENCE_TTL", "150"))
         self.online_poll_seconds = int(_env("ARENA_ONLINE_POLL_SECONDS", "15"))
@@ -87,6 +88,23 @@ class Config:
 
     def install_url(self, game_key: str) -> str:
         return self.rakmu_install_url if game_key == "rakmu" else ""
+
+    RANK_GAMES = ("esl",)      # 로비 서버가 HQnet 계급표(ranks.json)를 내보내는 게임
+
+    def rank_sources(self) -> dict:
+        """게임 키 -> ranks.json 경로. <게임>_RANKS_FILE 이 있으면 그 값(빈 값 = 끔), 없으면 그 게임 matches.json 옆의 ranks.json."""
+        out = {}
+        sources = self.lobby_sources()
+        for key in self.RANK_GAMES:
+            env = f"{key.upper()}_RANKS_FILE"
+            if env in os.environ:
+                path = os.environ[env].strip()
+            else:
+                matches = (sources.get(key) or ("", ""))[0]
+                path = str(Path(matches).with_name("ranks.json")) if matches else ""
+            if path:
+                out[key] = path
+        return out
 
     def lobby_sources(self) -> dict:
         """게임 키 -> (파일, URL). 로비/호환 서버 전적을 동기화할 게임들."""

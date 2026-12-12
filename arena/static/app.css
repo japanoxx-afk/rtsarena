@@ -159,3 +159,14 @@ body.mxlock{overflow:hidden;}
 .discord{margin-left:auto;display:inline-flex;align-items:center;gap:7px;padding:8px 14px;border-radius:7px;background:#5865f2;color:#fff;font-size:14px;font-weight:700;border:1px solid #6e79f5;}
 .discord:hover{background:#4752c4;}
 .discord svg{flex:none;}
+/* HQnet 계급 배지 (ESL) — 계급 무리별 색: 병·부사관·위관·영관·장성·원수 */
+.hqrk{display:inline-flex;align-items:center;height:18px;padding:0 6px;margin-right:5px;border-radius:9px;font-size:11px;font-weight:800;line-height:18px;white-space:nowrap;vertical-align:middle;border:1px solid rgba(255,255,255,.18);}
+.hqrk-enl{background:#3e5641;color:#cfe3c9;}
+.hqrk-nco{background:#6b4f2e;color:#f2d6a8;}
+.hqrk-co{background:#55606f;color:#e8eef6;}
+.hqrk-fo{background:#7a6420;color:#ffe9a3;}
+.hqrk-gen{background:#7d2b2b;color:#ffd1c4;}
+.hqrk-mar{background:linear-gradient(135deg,#5b2a86,#b8860b);color:#fff4c9;border-color:rgba(255,230,150,.5);}
+.hqrk-lg{height:26px;line-height:26px;padding:0 10px;font-size:14px;border-radius:13px;}
+.hqrkbox{display:flex;align-items:center;gap:8px;margin:6px 0 4px;color:var(--dim);}
+.hqrkbox b{color:var(--text);}
