@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import sqlite3
+import struct
 import sys
 import tempfile
 import threading
@@ -962,6 +963,90 @@ class EslTests(unittest.TestCase):
         self.assertIn(esl.RELEASES_URL, page)
         with mock.patch.dict(os.environ, {"ESL_MATCHES_FILE": "/x/e.json"}):
             self.assertEqual(Config().lobby_sources()["esl"], ("/x/e.json", ""))
+
+    def test_hqnet_rank_badges(self):
+        """ESL NAS 서버의 ranks.json → 리더보드·전적·프로필에 HQnet 계급 배지 (게임 화면과 같은 값)."""
+        from arena import hqrank, web
+        from arena.games import get
+        st = self.store()
+        st.import_server_records("esl")
+        tmp = Path(tempfile.mkdtemp())
+        rf = tmp / "ranks.json"
+        rf.write_text(json.dumps({"season": 2026, "players": {
+            "이순신": {"rank": 19, "title": "원수", "score": 10500}, "가토": {"rank": 3, "title": "병장", "score": 700},
+            "<b>": {"rank": 99, "title": "x"}}}, ensure_ascii=False), encoding="utf-8")
+        self.addCleanup(web.RANKS.clear)
+        web.RANKS.clear()
+        web.RANKS["esl"] = hqrank.RankFile(rf)
+        board = web.page_leaderboard(Config(), st, get("esl"), {})
+        self.assertIn('class="hqrk hqrk-mar"', board)
+        self.assertIn("병장", board)
+        self.assertIn("HQnet 계급", board)
+        self.assertIn('hqrk-enl', web.page_matches(Config(), st, get("esl"), {}))
+        prof = web.page_player(Config(), st, get("esl"), "가토", {})
+        self.assertIn("종합승점 <b>700</b>", prof)
+        self.assertIsNone(web.hq_rank("esl", "<b>"))              # 범위 밖 계급은 버린다
+        self.assertEqual(web.hq_rank("esl", "이순신".upper())["title"], "원수")
+        # 파일이 바뀌면 다시 읽는다, 없어지면 배지를 뗀다
+        rf.write_text(json.dumps({"season": 2026, "players": {"가토": {"rank": 4, "title": "하사", "score": 930}}},
+                                 ensure_ascii=False), encoding="utf-8")
+        os.utime(rf, ns=(1, 2_000_000_000))
+        self.assertEqual(web.hq_rank("esl", "가토")["title"], "하사")
+        self.assertIsNone(web.hq_rank("esl", "이순신"))
+        rf.unlink()
+        self.assertEqual(web.rank_badge("esl", "가토"), "")
+        # 다른 게임에는 계급이 없다
+        self.assertEqual(web.rank_badge("rakmu", "가토"), "")
+        self.assertEqual([hqrank.tier(i)[0] for i in (0, 3, 4, 8, 9, 12, 15, 19)],
+                         ["enl", "enl", "nco", "nco", "co", "fo", "gen", "mar"])
+
+    def test_map_previews(self):
+        """cusmap 지도 파일에서 그린 미리보기: 경기 맵 이름(지도 파일 이름) → 그림·인원·크기, 맵통계에 표시."""
+        from arena import web
+        from arena.games import esl, get
+        info = esl.map_info("(2인,100X100)[ESL] 태극(太極)")
+        self.assertEqual((info["players"], info["size"]), (2, [100, 100]))
+        self.assertIs(esl.map_info("(2인,100x100)[esl] 태극(太極)"), info)     # 대소문자만 다르면 같은 맵
+        img = esl.map_image(info["name"])
+        self.assertTrue(img.startswith("/static/maps/esl/"))
+        self.assertTrue((web.STATIC / img[len("/static/"):]).is_file())
+        self.assertEqual(esl.map_image("없는 맵"), "")
+        for m in esl.map_catalog():                                         # 목록의 그림이 모두 있다
+            self.assertTrue((web.STATIC / "maps" / "esl" / m["image"]).is_file(), m["name"])
+        raw = [dict(self.RAW[0], map=info["name"])]
+        st = self.store(raw)
+        st.import_server_records("esl")
+        frag = web.map_detail(st, get("esl"), info["name"])
+        self.assertIn(img, frag)
+        self.assertIn("2인 · 100×100", frag)
+        self.assertIn(img, web.page_maps(Config(), st, get("esl"), {}))
+
+    def test_map_preview_renderer(self):
+        """지도 파일 형식: +136 인원, +140/+142 크기, +144676 칸 속성 [가로][세로] → 마름모 그림."""
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import render_esl_map_previews as r
+        data = bytearray(r.MAP_BYTES)
+        struct.pack_into("<iHH", data, 136, 3, 4, 2)
+        struct.pack_into("<H", data, r.ATTR + (3 * r.GRID + 0) * 2, 2)    # 칸 (x=3, y=0) = 물
+        players, w, h, tiles = r.read(bytes(data))
+        self.assertEqual((players, w, h, tiles.size), (3, 4, 2, (2, 4)))
+        self.assertEqual(tiles.getpixel((0, 3)), r.color(2))
+        img = r.iso(tiles, w, h, out_w=60)
+        self.assertEqual(img.size, (60, 60))
+        # (x=3, y=0) 은 오른쪽 꼭짓점 쪽: 화면 ((3−0+h)·tw/2 …) — 오른쪽 절반에 물 색이 있다
+        right = [img.getpixel((x, y)) for x in range(30, 60) for y in range(60)]
+        self.assertIn(r.color(2), right)
+        with self.assertRaises(ValueError):
+            r.read(b"x")
+
+    def test_rank_sources(self):
+        with mock.patch.dict(os.environ, {"ESL_MATCHES_FILE": "/x/esl-live/data/matches.json"}):
+            os.environ.pop("ESL_RANKS_FILE", None)
+            self.assertEqual(Config().rank_sources(), {"esl": "/x/esl-live/data/ranks.json"})
+        with mock.patch.dict(os.environ, {"ESL_MATCHES_FILE": "/x/m.json", "ESL_RANKS_FILE": "/y/r.json"}):
+            self.assertEqual(Config().rank_sources(), {"esl": "/y/r.json"})
+        with mock.patch.dict(os.environ, {"ESL_MATCHES_FILE": "/x/m.json", "ESL_RANKS_FILE": ""}):
+            self.assertEqual(Config().rank_sources(), {})
 
     def test_replay_upload_attaches_to_server_match(self):
         """Recorded = 기록 시작(현지 KST) + 경기 시간 = 끝 → 서버 경기(첫 결과 시각)에 붙고 진영·맵을 채운다."""

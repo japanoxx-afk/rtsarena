@@ -1,0 +1,842 @@
+[
+ {
+  "name": "(2인,100X100)[ESL] 죽음의바다",
+  "file": "(2인,100X100)[ESL] 죽음의바다.map",
+  "image": "345d64f83267.png",
+  "width": 480,
+  "height": 480,
+  "players": 2,
+  "size": [
+   100,
+   100
+  ]
+ },
+ {
+  "name": "(2인,100X100)[ESL] 태극(太極)",
+  "file": "(2인,100X100)[ESL] 태극(太極).map",
+  "image": "5619aff689be.png",
+  "width": 480,
+  "height": 480,
+  "players": 2,
+  "size": [
+   100,
+   100
+  ]
+ },
+ {
+  "name": "(2인,100X100)삶과죽음의갈림길",
+  "file": "(2인,100X100)삶과죽음의갈림길.map",
+  "image": "a8d0abb397b5.png",
+  "width": 480,
+  "height": 480,
+  "players": 2,
+  "size": [
+   100,
+   100
+  ]
+ },
+ {
+  "name": "(2인,120X120)[BJG] 대게 잡이",
+  "file": "(2인,120X120)[BJG] 대게 잡이.map",
+  "image": "e3a849e16d95.png",
+  "width": 480,
+  "height": 480,
+  "players": 2,
+  "size": [
+   120,
+   120
+  ]
+ },
+ {
+  "name": "(2인,120X120)[ESL] 남해의작은섬",
+  "file": "(2인,120X120)[ESL] 남해의작은섬.map",
+  "image": "3e5ab7cfb7f9.png",
+  "width": 480,
+  "height": 480,
+  "players": 2,
+  "size": [
+   120,
+   120
+  ]
+ },
+ {
+  "name": "(2인,120X120)[ESL] 대관령(大關嶺)",
+  "file": "(2인,120X120)[ESL] 대관령(大關嶺).map",
+  "image": "91a599eba19b.png",
+  "width": 480,
+  "height": 480,
+  "players": 2,
+  "size": [
+   120,
+   120
+  ]
+ },
+ {
+  "name": "(2인,120X120)[ESL] 돌격(突擊)",
+  "file": "(2인,120X120)[ESL] 돌격(突擊).map",
+  "image": "9a4a492ddd70.png",
+  "width": 480,
+  "height": 480,
+  "players": 2,
+  "size": [
+   120,
+   120
+  ]
+ },
+ {
+  "name": "(2인,120X120)[ESL] 신의 한 수(神之一手)",
+  "file": "(2인,120X120)[ESL] 신의 한 수(神之一手).map",
+  "image": "b0970c608ac7.png",
+  "width": 480,
+  "height": 480,
+  "players": 2,
+  "size": [
+   120,
+   120
+  ]
+ },
+ {
+  "name": "(2인,120x120)[ESL] 청주",
+  "file": "(2인,120x120)[ESL] 청주.map",
+  "image": "3245715a8338.png",
+  "width": 480,
+  "height": 480,
+  "players": 2,
+  "size": [
+   120,
+   120
+  ]
+ },
+ {
+  "name": "(2인,125X125)[ESL] 동귀어진 (同歸於盡)",
+  "file": "(2인,125X125)[ESL] 동귀어진 (同歸於盡).map",
+  "image": "58f038762f2d.png",
+  "width": 480,
+  "height": 480,
+  "players": 2,
+  "size": [
+   130,
+   130
+  ]
+ },
+ {
+  "name": "(2인,130X130)[ESL] 아수라(阿修羅)",
+  "file": "(2인,130X130)[ESL] 아수라(阿修羅).map",
+  "image": "729df17be9ba.png",
+  "width": 480,
+  "height": 480,
+  "players": 2,
+  "size": [
+   130,
+   130
+  ]
+ },
+ {
+  "name": "(2인,130x130)[DMG] 극락(克樂)",
+  "file": "(2인,130x130)[DMG] 극락(克樂).map",
+  "image": "86d30d219dce.png",
+  "width": 480,
+  "height": 480,
+  "players": 2,
+  "size": [
+   130,
+   130
+  ]
+ },
+ {
+  "name": "(2인,130x130)[DM] 고속도로(高速道路)",
+  "file": "(2인,130x130)[DM] 고속도로(高速道路).map",
+  "image": "7d35e76d5159.png",
+  "width": 480,
+  "height": 480,
+  "players": 2,
+  "size": [
+   130,
+   130
+  ]
+ },
+ {
+  "name": "(2인,130x130)[DM] 백전불패(百戰不敗)",
+  "file": "(2인,130x130)[DM] 백전불패(百戰不敗).map",
+  "image": "a2fe3111f515.png",
+  "width": 480,
+  "height": 480,
+  "players": 2,
+  "size": [
+   130,
+   130
+  ]
+ },
+ {
+  "name": "(2인,130x130)[ESL] 극락(克樂)",
+  "file": "(2인,130x130)[ESL] 극락(克樂).map",
+  "image": "ae43ecddecd3.png",
+  "width": 480,
+  "height": 480,
+  "players": 2,
+  "size": [
+   130,
+   130
+  ]
+ },
+ {
+  "name": "(2인,130x130)[ESL] 백중(伯仲)",
+  "file": "(2인,130x130)[ESL] 백중(伯仲).map",
+  "image": "a366e9086cf8.png",
+  "width": 480,
+  "height": 480,
+  "players": 2,
+  "size": [
+   130,
+   130
+  ]
+ },
+ {
+  "name": "(2인,150X150)[ESL] 무주공당(無主空堂)",
+  "file": "(2인,150X150)[ESL] 무주공당(無主空堂).map",
+  "image": "8b8118ce924c.png",
+  "width": 480,
+  "height": 480,
+  "players": 2,
+  "size": [
+   150,
+   150
+  ]
+ },
+ {
+  "name": "(2인,70X70)함성이그치지않는바다",
+  "file": "(2인,70X70)함성이그치지않는바다.map",
+  "image": "62d640ed49ba.png",
+  "width": 480,
+  "height": 480,
+  "players": 2,
+  "size": [
+   70,
+   70
+  ]
+ },
+ {
+  "name": "(2인,90X90)[ESL] 물에잠긴수레바퀴",
+  "file": "(2인,90X90)[ESL] 물에잠긴수레바퀴.map",
+  "image": "78835495922f.png",
+  "width": 480,
+  "height": 480,
+  "players": 2,
+  "size": [
+   90,
+   90
+  ]
+ },
+ {
+  "name": "(2인,90X90)물에잠긴수레바퀴",
+  "file": "(2인,90X90)물에잠긴수레바퀴.map",
+  "image": "0085ccdabb7e.png",
+  "width": 480,
+  "height": 480,
+  "players": 2,
+  "size": [
+   90,
+   90
+  ]
+ },
+ {
+  "name": "(3인,120X120)[ESL] 삼태극(三太極)",
+  "file": "(3인,120X120)[ESL] 삼태극(三太極).map",
+  "image": "b3d965a006ec.png",
+  "width": 480,
+  "height": 480,
+  "players": 3,
+  "size": [
+   120,
+   120
+  ]
+ },
+ {
+  "name": "(3인,120X120)[ESL] 신태극(新太極)",
+  "file": "(3인,120X120)[ESL] 신태극(新太極).map",
+  "image": "3778ca1a26a5.png",
+  "width": 480,
+  "height": 480,
+  "players": 3,
+  "size": [
+   120,
+   120
+  ]
+ },
+ {
+  "name": "(3인,140X140)[ESL] 누란지위(累卵之危)",
+  "file": "(3인,140X140)[ESL] 누란지위(累卵之危).map",
+  "image": "c4ff9d60ccda.png",
+  "width": 480,
+  "height": 480,
+  "players": 3,
+  "size": [
+   140,
+   140
+  ]
+ },
+ {
+  "name": "(3인,140X140)[MG] 강을도하하라",
+  "file": "(3인,140X140)[MG] 강을도하하라.map",
+  "image": "159ae5fa5a93.png",
+  "width": 480,
+  "height": 480,
+  "players": 3,
+  "size": [
+   140,
+   140
+  ]
+ },
+ {
+  "name": "(3인,150x150)[DM] 시스템(system)",
+  "file": "(3인,150x150)[DM] 시스템(system).map",
+  "image": "d80731c8cadf.png",
+  "width": 480,
+  "height": 480,
+  "players": 3,
+  "size": [
+   150,
+   150
+  ]
+ },
+ {
+  "name": "(3인,180X180)[ESL] 삼파전(三巴戰)",
+  "file": "(3인,180X180)[ESL] 삼파전(三巴戰).map",
+  "image": "ce5b529f2c0e.png",
+  "width": 480,
+  "height": 480,
+  "players": 3,
+  "size": [
+   180,
+   180
+  ]
+ },
+ {
+  "name": "(3인,180X180)삼한일통(三韓一統)",
+  "file": "(3인,180X180)삼한일통(三韓一統).map",
+  "image": "fe78371ed733.png",
+  "width": 480,
+  "height": 480,
+  "players": 3,
+  "size": [
+   180,
+   180
+  ]
+ },
+ {
+  "name": "(4인,120X120)[ESL] 경주비빔밥",
+  "file": "(4인,120X120)[ESL] 경주비빔밥.map",
+  "image": "5b31c6064310.png",
+  "width": 480,
+  "height": 480,
+  "players": 4,
+  "size": [
+   120,
+   120
+  ]
+ },
+ {
+  "name": "(4인,120X120)무조건돌격하라",
+  "file": "(4인,120X120)무조건돌격하라.map",
+  "image": "977828ac1133.png",
+  "width": 480,
+  "height": 480,
+  "players": 4,
+  "size": [
+   120,
+   120
+  ]
+ },
+ {
+  "name": "(4인,130X130)[ESL] 기우(杞憂)",
+  "file": "(4인,130X130)[ESL] 기우(杞憂).map",
+  "image": "0cb8a96b418c.png",
+  "width": 480,
+  "height": 480,
+  "players": 4,
+  "size": [
+   130,
+   130
+  ]
+ },
+ {
+  "name": "(4인,130X130)[ESL] 매마른 땅",
+  "file": "(4인,130X130)[ESL] 매마른 땅.map",
+  "image": "64d278666568.png",
+  "width": 480,
+  "height": 480,
+  "players": 4,
+  "size": [
+   130,
+   130
+  ]
+ },
+ {
+  "name": "(4인,130X130)[ESL] 북해빙궁(北海氷宮)",
+  "file": "(4인,130X130)[ESL] 북해빙궁(北海氷宮).map",
+  "image": "5d3c019112bd.png",
+  "width": 480,
+  "height": 480,
+  "players": 4,
+  "size": [
+   130,
+   130
+  ]
+ },
+ {
+  "name": "(4인,140X140)[ESL] 광복 1945",
+  "file": "(4인,140X140)[ESL] 광복 1945.map",
+  "image": "2fc80b44b839.png",
+  "width": 480,
+  "height": 480,
+  "players": 4,
+  "size": [
+   140,
+   140
+  ]
+ },
+ {
+  "name": "(4인,140X140)[ESL] 군주(君主)",
+  "file": "(4인,140X140)[ESL] 군주(君主).map",
+  "image": "e626e141a7c2.png",
+  "width": 480,
+  "height": 480,
+  "players": 4,
+  "size": [
+   140,
+   140
+  ]
+ },
+ {
+  "name": "(4인,140X140)[ESL] 명량(鳴粱)",
+  "file": "(4인,140X140)[ESL] 명량(鳴粱).map",
+  "image": "0083cd6411d8.png",
+  "width": 480,
+  "height": 480,
+  "players": 4,
+  "size": [
+   140,
+   140
+  ]
+ },
+ {
+  "name": "(4인,140X140)[ESL] 산울림",
+  "file": "(4인,140X140)[ESL] 산울림.map",
+  "image": "63be1643e5b8.png",
+  "width": 480,
+  "height": 480,
+  "players": 4,
+  "size": [
+   140,
+   140
+  ]
+ },
+ {
+  "name": "(4인,140X140)[ESL] 승부사(勝負師)",
+  "file": "(4인,140X140)[ESL] 승부사(勝負師).map",
+  "image": "bc6dfc2e151e.png",
+  "width": 480,
+  "height": 480,
+  "players": 4,
+  "size": [
+   140,
+   140
+  ]
+ },
+ {
+  "name": "(4인,140X140)[ESL] 왕재(王才)",
+  "file": "(4인,140X140)[ESL] 왕재(王才).map",
+  "image": "f7fad5b27b43.png",
+  "width": 480,
+  "height": 480,
+  "players": 4,
+  "size": [
+   140,
+   140
+  ]
+ },
+ {
+  "name": "(4인,140X140)[ESL] 전주비빔밥",
+  "file": "(4인,140X140)[ESL] 전주비빔밥.map",
+  "image": "292980169a94.png",
+  "width": 480,
+  "height": 480,
+  "players": 4,
+  "size": [
+   140,
+   140
+  ]
+ },
+ {
+  "name": "(4인,140X140)[ESL] 태극무궁",
+  "file": "(4인,140X140)[ESL] 태극무궁.map",
+  "image": "b6414efb5952.png",
+  "width": 480,
+  "height": 480,
+  "players": 4,
+  "size": [
+   140,
+   140
+  ]
+ },
+ {
+  "name": "(4인,140X140)[HQ]전주비빔밥",
+  "file": "(4인,140X140)[HQ]전주비빔밥.map",
+  "image": "2249d78f5e04.png",
+  "width": 480,
+  "height": 480,
+  "players": 4,
+  "size": [
+   140,
+   140
+  ]
+ },
+ {
+  "name": "(4인,140X140)영원한강자는없다",
+  "file": "(4인,140X140)영원한강자는없다.map",
+  "image": "ca754ec7ac34.png",
+  "width": 480,
+  "height": 480,
+  "players": 4,
+  "size": [
+   140,
+   140
+  ]
+ },
+ {
+  "name": "(4인,140X140)올빼미의성은어디인가",
+  "file": "(4인,140X140)올빼미의성은어디인가.map",
+  "image": "36a220a5aa6e.png",
+  "width": 480,
+  "height": 480,
+  "players": 4,
+  "size": [
+   140,
+   140
+  ]
+ },
+ {
+  "name": "(4인,140X140)용쟁호투",
+  "file": "(4인,140X140)용쟁호투.map",
+  "image": "021506fb6319.png",
+  "width": 480,
+  "height": 480,
+  "players": 4,
+  "size": [
+   140,
+   140
+  ]
+ },
+ {
+  "name": "(4인,140X140)태풍의눈",
+  "file": "(4인,140X140)태풍의눈.map",
+  "image": "31ae6769476a.png",
+  "width": 480,
+  "height": 480,
+  "players": 4,
+  "size": [
+   140,
+   140
+  ]
+ },
+ {
+  "name": "(4인,140X140)필사즉생 필생즉사(必死則生 必生則死)",
+  "file": "(4인,140X140)필사즉생 필생즉사(必死則生 必生則死).map",
+  "image": "c8366a4d0834.png",
+  "width": 480,
+  "height": 480,
+  "players": 4,
+  "size": [
+   140,
+   140
+  ]
+ },
+ {
+  "name": "(4인,140x140)입춘대길",
+  "file": "(4인,140x140)입춘대길.map",
+  "image": "bdc90028f6ae.png",
+  "width": 480,
+  "height": 480,
+  "players": 4,
+  "size": [
+   140,
+   140
+  ]
+ },
+ {
+  "name": "(4인,160X160)[HQ]전략은끊임없도다",
+  "file": "(4인,160X160)[HQ]전략은끊임없도다.map",
+  "image": "a0f470b6d09c.png",
+  "width": 480,
+  "height": 480,
+  "players": 4,
+  "size": [
+   160,
+   160
+  ]
+ },
+ {
+  "name": "(4인,160X160)싸움터위에핀꽃",
+  "file": "(4인,160X160)싸움터위에핀꽃.map",
+  "image": "5674e18117db.png",
+  "width": 480,
+  "height": 480,
+  "players": 4,
+  "size": [
+   160,
+   160
+  ]
+ },
+ {
+  "name": "(4인,160X160)입춘대길",
+  "file": "(4인,160X160)입춘대길.map",
+  "image": "9466bb1a31fc.png",
+  "width": 480,
+  "height": 480,
+  "players": 4,
+  "size": [
+   140,
+   140
+  ]
+ },
+ {
+  "name": "(4인,160X160)전장의광기",
+  "file": "(4인,160X160)전장의광기.map",
+  "image": "086716241fb0.png",
+  "width": 480,
+  "height": 480,
+  "players": 4,
+  "size": [
+   160,
+   160
+  ]
+ },
+ {
+  "name": "(4인,180X180)격돌공성전",
+  "file": "(4인,180X180)격돌공성전.map",
+  "image": "32c39e1dab86.png",
+  "width": 480,
+  "height": 480,
+  "players": 4,
+  "size": [
+   180,
+   180
+  ]
+ },
+ {
+  "name": "(4인,180X180)돌지않는수레바퀴",
+  "file": "(4인,180X180)돌지않는수레바퀴.map",
+  "image": "d4293c324b04.png",
+  "width": 480,
+  "height": 480,
+  "players": 4,
+  "size": [
+   180,
+   180
+  ]
+ },
+ {
+  "name": "(4인,180X180)일도양단",
+  "file": "(4인,180X180)일도양단.map",
+  "image": "b08c230f3853.png",
+  "width": 480,
+  "height": 480,
+  "players": 4,
+  "size": [
+   180,
+   180
+  ]
+ },
+ {
+  "name": "(4인,180X180)풍랑속의돛단배",
+  "file": "(4인,180X180)풍랑속의돛단배.map",
+  "image": "308faf9b6501.png",
+  "width": 480,
+  "height": 480,
+  "players": 4,
+  "size": [
+   180,
+   180
+  ]
+ },
+ {
+  "name": "(4인,180X180)행운의여신은누구에게",
+  "file": "(4인,180X180)행운의여신은누구에게.map",
+  "image": "54454682b523.png",
+  "width": 480,
+  "height": 480,
+  "players": 4,
+  "size": [
+   180,
+   180
+  ]
+ },
+ {
+  "name": "(4인,180x180)[MG] 돌지않는수레바퀴",
+  "file": "(4인,180x180)[MG] 돌지않는수레바퀴.map",
+  "image": "6e1f76829eee.png",
+  "width": 480,
+  "height": 480,
+  "players": 4,
+  "size": [
+   180,
+   180
+  ]
+ },
+ {
+  "name": "(4인,180x180)거상속으로",
+  "file": "(4인,180x180)거상속으로.map",
+  "image": "a96e4f8743d2.png",
+  "width": 480,
+  "height": 480,
+  "players": 4,
+  "size": [
+   180,
+   180
+  ]
+ },
+ {
+  "name": "(4인,180x180)임전무퇴(臨戰無退)",
+  "file": "(4인,180x180)임전무퇴(臨戰無退).map",
+  "image": "b1ca6101a6ef.png",
+  "width": 480,
+  "height": 480,
+  "players": 4,
+  "size": [
+   180,
+   180
+  ]
+ },
+ {
+  "name": "(5인, 100X100)정상결전",
+  "file": "(5인, 100X100)정상결전.map",
+  "image": "69377c6d7190.png",
+  "width": 480,
+  "height": 480,
+  "players": 5,
+  "size": [
+   100,
+   100
+  ]
+ },
+ {
+  "name": "(5인,180X180)호수위의비치는달",
+  "file": "(5인,180X180)호수위의비치는달.map",
+  "image": "08f8037f92b4.png",
+  "width": 480,
+  "height": 480,
+  "players": 5,
+  "size": [
+   180,
+   180
+  ]
+ },
+ {
+  "name": "(6인,150X150)현명한군주는기다리지않는다",
+  "file": "(6인,150X150)현명한군주는기다리지않는다.map",
+  "image": "1306f820c182.png",
+  "width": 480,
+  "height": 480,
+  "players": 6,
+  "size": [
+   150,
+   150
+  ]
+ },
+ {
+  "name": "(6인,180X180)[HQ]비오는날의수채화",
+  "file": "(6인,180X180)[HQ]비오는날의수채화.map",
+  "image": "43796755ede5.png",
+  "width": 480,
+  "height": 480,
+  "players": 6,
+  "size": [
+   180,
+   180
+  ]
+ },
+ {
+  "name": "(6인,180X180)눈속에묻힌싸움터",
+  "file": "(6인,180X180)눈속에묻힌싸움터.map",
+  "image": "b068065f2b79.png",
+  "width": 480,
+  "height": 480,
+  "players": 6,
+  "size": [
+   180,
+   180
+  ]
+ },
+ {
+  "name": "(8인,100x100)무도장",
+  "file": "(8인,100x100)무도장.map",
+  "image": "4a0718df9833.png",
+  "width": 480,
+  "height": 480,
+  "players": 8,
+  "size": [
+   70,
+   70
+  ]
+ },
+ {
+  "name": "(8인,180X180)[ESL] 삼국지(三國志) 1.0",
+  "file": "(8인,180X180)[ESL] 삼국지(三國志) 1.0.map",
+  "image": "183f60f8177b.png",
+  "width": 480,
+  "height": 480,
+  "players": 8,
+  "size": [
+   180,
+   180
+  ]
+ },
+ {
+  "name": "(8인,180X180)[SM] 대망(大望)",
+  "file": "(8인,180X180)[SM] 대망(大望).map",
+  "image": "c11933231c86.png",
+  "width": 480,
+  "height": 480,
+  "players": 8,
+  "size": [
+   180,
+   180
+  ]
+ },
+ {
+  "name": "(8인,180X180)늪지위의혼전",
+  "file": "(8인,180X180)늪지위의혼전.map",
+  "image": "46f00989a25d.png",
+  "width": 480,
+  "height": 480,
+  "players": 8,
+  "size": [
+   180,
+   180
+  ]
+ },
+ {
+  "name": "(8인,180X180)병사는지치지않는다",
+  "file": "(8인,180X180)병사는지치지않는다.map",
+  "image": "2ac1c8ba8f0c.png",
+  "width": 480,
+  "height": 480,
+  "players": 8,
+  "size": [
+   180,
+   180
+  ]
+ },
+ {
+  "name": "천황의 어가 테스트",
+  "file": "천황의 어가 테스트.map",
+  "image": "cc641dba0b75.png",
+  "width": 480,
+  "height": 480,
+  "players": 8,
+  "size": [
+   180,
+   180
+  ]
+ }
+]

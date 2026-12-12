@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import chat as chatmod
-from . import games, online
+from . import games, hqrank, online
 from .config import Config
 from .db import Database
 from .games import esl, rakmu, wanggun
@@ -111,6 +111,26 @@ def res_tag(r) -> str:
             "draw": '<span class="res-d">D</span>'}.get(r, '<span class="res-u">-</span>')
 
 
+# 게임 키 -> hqrank.RankFile (make_server 가 채운다). HQnet 계급이 있는 게임만.
+RANKS: dict = {}
+
+
+def hq_rank(game_key: str, name: str) -> dict | None:
+    rf = RANKS.get(game_key)
+    return rf.get(name) if rf is not None else None
+
+
+def rank_badge(game_key: str, name: str) -> str:
+    """HQnet 계급 배지 (게임 화면과 같은 계급, 이 사이트가 그린 글자 배지). 계급이 없는 게임·플레이어는 빈 문자열."""
+    r = hq_rank(game_key, name)
+    if not r:
+        return ""
+    css, group = hqrank.tier(r["rank"])
+    season = f'{r["season"]} 시즌 ' if r.get("season") else ""
+    return (f'<span class="hqrk hqrk-{css}" title="HQnet 계급 {e(r["title"])} ({e(group)}) · '
+            f'{e(season)}종합승점 {r["score"]}">{e(r["title"])}</span>')
+
+
 def plink(game_key: str, name: str) -> str:
     return f'<a class="plink" href="/{game_key}/player/{q(name)}">{e(name)}</a>'
 
@@ -138,14 +158,14 @@ def match_card(game_key: str, m: dict) -> str:
         if b.get("result") == "win" and a.get("result") != "win":
             a, b = b, a                    # 승자를 왼쪽에
         left = (f'<div class="mvside mvL {e(a.get("result") or "")}">{race_badge(game_key, a["race"])}'
-                f'<span class="mvnm">{plink(game_key, a["name"])}</span>{res_tag(a.get("result"))}</div>')
+                f'<span class="mvnm">{rank_badge(game_key, a["name"])}{plink(game_key, a["name"])}</span>{res_tag(a.get("result"))}</div>')
         right = (f'<div class="mvside mvR {e(b.get("result") or "")}">{res_tag(b.get("result"))}'
-                 f'<span class="mvnm">{plink(game_key, b["name"])}</span>{race_badge(game_key, b["race"])}</div>')
+                 f'<span class="mvnm">{rank_badge(game_key, b["name"])}{plink(game_key, b["name"])}</span>{race_badge(game_key, b["race"])}</div>')
         vs = f'<div class="mvrow">{left}<div class="mvsep">vs</div>{right}</div>'
     else:
         items = "".join(
             f'<div class="mvside {e(p.get("result") or "")}">{race_badge(game_key, p["race"])}'
-            f'<span class="mvnm">{plink(game_key, p["name"])}</span>{res_tag(p.get("result"))}</div>' for p in ps)
+            f'<span class="mvnm">{rank_badge(game_key, p["name"])}{plink(game_key, p["name"])}</span>{res_tag(p.get("result"))}</div>' for p in ps)
         vs = f'<div class="mvlist">{items}</div>'
     tag = '<span class="rktag rktag-rank">랭크게임</span>' if m["gametype"] == "rank" else \
         '<span class="rktag rktag-normal">일반게임</span>'
@@ -167,7 +187,7 @@ def match_card(game_key: str, m: dict) -> str:
     race_td = (lambda p: f'<td>{race_badge(game_key, p["race"])} {e(race_name(game_key, p["race"]))}</td>') if mod.RACES \
         else (lambda p: "")
     detail_players = "".join(
-        f'<tr>{race_td(p)}<td>{plink(game_key, p["name"])}</td>'
+        f'<tr>{race_td(p)}<td>{rank_badge(game_key, p["name"])}{plink(game_key, p["name"])}</td>'
         f'<td>{res_tag(p.get("result"))}</td><td class="dim">슬롯 {p["slot"] + 1}</td></tr>' for p in ps)
     played = m["played_at"][:16]
     rplist = (f'<div class="rplist">리플레이 ({len(m["replays"])}개, 같은 경기를 여러 플레이어가 올리면 모두 보관)<ul>{reps}</ul></div>'
@@ -228,12 +248,15 @@ def _rate(v) -> str:
 def page_leaderboard(cfg, store, game, params) -> str:
     rows = store.leaderboard(game.key)
     trs = "".join(
-        f'<tr><td class="rk">{r["rank"]}</td><td>{race_badge(game.key, r["main_race"])} {plink(game.key, r["name"])}</td>'
+        f'<tr><td class="rk">{r["rank"]}</td><td>{race_badge(game.key, r["main_race"])} {rank_badge(game.key, r["name"])}'
+        f'{plink(game.key, r["name"])}</td>'
         f'<td class="num pts">{r["points"]}</td><td class="num">{r["w"]}</td><td class="num">{r["l"]}</td>'
         f'<td class="num">{r["d"]}</td><td class="num">{_rate(r["rate"])}</td>'
         f'<td class="dim">{e((r["last"] or "")[:16])}</td></tr>' for r in rows)
     note = getattr(gmod(game.key), "RULE_NOTE", "게임 내 랭킹과 같은 규칙")
-    body = f"""<h1>리더보드</h1><p class="dim">점수 = 1000 + 승×10 − 패×10 ({e(note)}). 사람 2명 이상 경기만 집계합니다.</p>
+    hq = (' 이름 앞 배지는 게임 안의 HQnet 계급입니다 (이번 시즌 종합승점 기준, 게임 화면과 같은 값).'
+          if game.key in RANKS else "")
+    body = f"""<h1>리더보드</h1><p class="dim">점수 = 1000 + 승×10 − 패×10 ({e(note)}). 사람 2명 이상 경기만 집계합니다.{e(hq)}</p>
 <div class="tblwrap"><table class="tbl"><thead><tr><th>#</th><th>플레이어</th><th>점수</th><th>승</th><th>패</th><th>무</th><th>승률</th><th>최근 경기</th></tr></thead>
 <tbody>{trs or '<tr><td colspan=8 class="empty">기록 없음</td></tr>'}</tbody></table></div>"""
     return layout(cfg, game, "", body, "리더보드")
@@ -250,6 +273,12 @@ def page_player(cfg, store, game, name, params) -> str:
         head = (f'<h1>{race_badge(game.key, r["main_race"])} {e(r["name"])}</h1>'
                 f'<div class="pstats"><div><b>{r["rank"]}</b>위</div><div><b>{r["points"]}</b>점</div>'
                 f'<div><b>{r["w"]}</b>승 <b>{r["l"]}</b>패 <b>{r["d"]}</b>무</div><div>승률 <b>{rate}</b></div></div>')
+    hr = hq_rank(game.key, name)
+    if hr:
+        css, group = hqrank.tier(hr["rank"])
+        season = f'{hr["season"]} 시즌 ' if hr.get("season") else ""
+        head += (f'<div class="hqrkbox"><span class="hqrk hqrk-{css} hqrk-lg">{e(hr["title"])}</span>'
+                 f'<span>HQnet 계급 <b>{e(hr["title"])}</b> ({e(group)}) · {e(season)}종합승점 <b>{hr["score"]}</b></span></div>')
     cards = "".join(match_card(game.key, m) for m in mine)
     return layout(cfg, game, "", head + f'<h2>최근 경기</h2><div id="mlist">{cards}</div>', name)
 
@@ -422,9 +451,11 @@ def map_detail(store, game, name: str) -> str:
     pic = f'<img src="{img}" alt="{e(name)} 미리보기">' if img else '<span class="mxnoimg">미리보기 없음</span>'
     facts = ""
     if info:
-        facts = " · ".join([f'{info["players"]}인', e(info["tileset"]), f'{info["size"][0]}×{info["size"][1]}',
-                            f'금광 {info["gold"]}', f'우물 {info["wells"]}'])
-        if not info.get("official"):
+        parts = [f'{info["players"]}인' if info.get("players") else "", e(info.get("tileset") or ""),
+                 f'{info["size"][0]}×{info["size"][1]}' if info.get("size") else "",
+                 f'금광 {info["gold"]}' if "gold" in info else "", f'우물 {info["wells"]}' if "wells" in info else ""]
+        facts = " · ".join(p for p in parts if p)
+        if "official" in info and not info["official"]:
             facts += " · 추가 맵"
 
     # ---- 종족별 승률 (행 = 내 종족, 열 = 상대 종족)
@@ -1052,6 +1083,8 @@ def make_server(cfg: Config) -> tuple[ThreadingHTTPServer, Store]:
     handler = type("BoundHandler", (Handler,), {"cfg": cfg, "store": store, "launcher": launcher,
                                                 "reports": reports, "presence": presence, "servers": servers,
                                                 "chat": chat, "mirror": mirror})
+    RANKS.clear()
+    RANKS.update({k: hqrank.RankFile(p) for k, p in cfg.rank_sources().items()})
     httpd = ThreadingHTTPServer((cfg.host, cfg.port), handler)
     return httpd, store
 
