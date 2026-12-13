@@ -30,6 +30,8 @@ log = logging.getLogger("arena.store")
 
 # 같은 경기의 리플레이끼리는 시작 시각이 이 안에 있다 (넘으면 다시보기 녹화로 본다)
 PLAYBACK_GAP = dt.timedelta(minutes=3)
+# 임진록2+ ESL (런처 0.5.19+): 같은 경기를 한 두 사람의 녹화 시작은 이 안에 있다 (PC 시계 차이 포함)
+SAME_START = dt.timedelta(minutes=2)
 
 
 def _safe_filename(s: str) -> str:
@@ -163,7 +165,7 @@ class Store:
 
     def _ingest_by_players(self, game_key: str, data: bytes, filename: str, uploader: str) -> UploadResult:
         """삼국지천명2 .screplay · 태조왕건 .wgr · 임팩트 오브 파워 .ioprep: 게임 서버 경기(server_ref)나 같은 사람·시간의 경기에 붙이고,
-        없으면 새 경기. 승패는 게임 서버 결과만 쓴다 (리플레이에는 승패가 없다).
+        없으면 새 경기. 승패는 게임 서버 결과가 먼저이고, 없으면 리플레이의 승패 보고(임진록2+ ESL)로 정한다.
         같은 경기를 두 사람이 올리면 리플레이 2개로 보관.
         """
         mod = games.get(game_key).module
@@ -181,7 +183,10 @@ class Store:
         src = self.source(game_key)
         # 게임 서버 기록의 time = 첫 결과 보고 시각 = 경기 끝 → 리플레이의 끝 시각으로 찾는다
         # (시작 시각으로 찾으면 창(15분)보다 긴 경기는 못 찾았다)
-        rec = src.find(info.end, names, len(names), self.window) if src else None
+        # 충무공넷에서 한 경기는 우리 게임 서버에 기록이 없다 (같은 사람들이 앞뒤로 한 경기에 잘못 붙지 않게)
+        foreign = getattr(info, "server", "") == "chungmugong"
+        rec = src.find(info.end, names, len(names), self.window) if src and not foreign else None
+        report = mod.reported_results(info) if hasattr(mod, "reported_results") else {}
         results, source = {}, None
         if rec and rec.results:
             by_name = {k.lower(): v for k, v in rec.results.items()}
@@ -196,7 +201,8 @@ class Store:
             if rec:
                 m = c.execute("SELECT * FROM matches WHERE game=? AND server_ref=?", (game_key, rec.ref)).fetchone()
             if m is None:
-                m = self._find_same_players(c, game_key, names, info.start, info.end)
+                m = self._find_same_players(c, game_key, names, info.start, info.end,
+                                            SAME_START if getattr(info, "result", "") else None)
             status = "merged" if m else "created"
             if m is None:
                 mhash = hashlib.sha256(f"{game_key}|replay|{played}|{sha}".encode()).hexdigest()
@@ -225,15 +231,41 @@ class Store:
             dest = self.replay_dir / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(data)
-            c.execute("INSERT INTO replays(match_id,sha256,filename,stored_path,size,duration,uploader,seed,rec_date)"
-                      " VALUES(?,?,?,?,?,?,?,NULL,?)",
-                      (mid, sha, fname, rel.as_posix(), len(data), info.duration, (uploader or "")[:32] or None, played))
+            c.execute("INSERT INTO replays(match_id,sha256,filename,stored_path,size,duration,uploader,seed,rec_date,report)"
+                      " VALUES(?,?,?,?,?,?,?,NULL,?,?)",
+                      (mid, sha, fname, rel.as_posix(), len(data), info.duration, (uploader or "")[:32] or None, played,
+                       json.dumps(report, ensure_ascii=False)))
+            if report:
+                self._settle_reports(c, mid)
         msg = "새 경기로 저장했습니다" if status == "created" else "같은 경기에 리플레이를 추가했습니다"
         return UploadResult(True, status, msg, mhash)
 
-    def _find_same_players(self, c, game_key, names, when, end=None):
+    @staticmethod
+    def _settle_reports(c, mid):
+        """게임 서버 결과가 없는 경기의 승패를 참가자 리플레이의 보고로 정한다.
+
+        자기 결과를 스스로 보고한 것이 먼저, 보고하지 않은 사람은 다른 사람의 보고에서 따라 나온 결과.
+        승자와 패자가 모두 있어야 인정한다 (둘 다 졌다고 하는 등 앞뒤가 맞지 않으면 결과 미확인).
+        """
+        if c.execute("SELECT result_source FROM matches WHERE id=?", (mid,)).fetchone()[0] == "server":
+            return
+        own, rest = {}, {}
+        for r in c.execute("SELECT report FROM replays WHERE match_id=? AND report IS NOT NULL ORDER BY id", (mid,)):
+            d = json.loads(r[0])
+            own.update({k.lower(): v for k, v in d.get("own", {}).items()})
+            for k, v in d.get("rest", {}).items():
+                rest.setdefault(k.lower(), v)
+        final = {**rest, **own}
+        ok = {"win", "lose"} <= set(final.values())
+        c.execute("UPDATE matches SET result_source=? WHERE id=?", ("report" if ok else None, mid))
+        for r in c.execute("SELECT slot, name FROM match_players WHERE match_id=?", (mid,)).fetchall():
+            c.execute("UPDATE match_players SET result=? WHERE match_id=? AND slot=?",
+                      (final.get(r["name"].lower()) if ok else None, mid, r["slot"]))
+
+    def _find_same_players(self, c, game_key, names, when, end=None, same_start=None):
         """시간 창 안에서 참가자 이름이 같은 경기 (가장 가까운 것). 맵·시드가 없는 게임용.
-        when = 경기 시작, end = 경기 끝 (서버 기록으로 만든 경기의 played_at 은 결과 시각 = 끝)."""
+        when = 경기 시작, end = 경기 끝 (서버 기록으로 만든 경기의 played_at 은 결과 시각 = 끝).
+        same_start = 이미 리플레이가 있는 경기는 녹화 시작이 이만큼 안에 있어야 같은 경기 (바로 다시 한 경기가 합쳐지지 않게)."""
         end = end or when
         lo = (when - dt.timedelta(minutes=self.window)).strftime("%Y-%m-%d %H:%M:%S")
         hi = (end + dt.timedelta(minutes=self.window)).strftime("%Y-%m-%d %H:%M:%S")
@@ -243,6 +275,11 @@ class Store:
             have = {r[0].lower() for r in c.execute("SELECT name FROM match_players WHERE match_id=?", (m["id"],))}
             if have != want:
                 continue
+            if same_start:
+                starts = [dt.datetime.strptime(r[0], "%Y-%m-%d %H:%M:%S") for r in
+                          c.execute("SELECT rec_date FROM replays WHERE match_id=? AND rec_date > ''", (m["id"],))]
+                if starts and min(abs(s - when) for s in starts) > same_start:
+                    continue
             t = dt.datetime.strptime(m["played_at"], "%Y-%m-%d %H:%M:%S")
             g = min(abs((t - when).total_seconds()), abs((t - end).total_seconds()))
             if gap is None or g < gap:
@@ -432,6 +469,28 @@ class Store:
                     done += 1
         return done
 
+    def backfill_reports(self) -> int:
+        """사이트가 승패 보고를 읽기 전에 올라온 리플레이(0.8.7 전)를 한 번씩 읽어 승패를 채운다 (시작할 때). 결과가 생긴 경기 수를 돌려준다."""
+        done = 0
+        for g in games.GAMES:
+            mod = g.module
+            if not mod or not hasattr(mod, "reported_results"):
+                continue
+            for r in self.db.q("SELECT r.id, r.match_id, r.stored_path FROM replays r JOIN matches m ON m.id=r.match_id"
+                               " WHERE m.game=? AND r.report IS NULL", (g.key,)):
+                try:
+                    report = mod.reported_results(mod.parse_replay((self.replay_dir / r["stored_path"]).read_bytes()))
+                except (OSError, ValueError):
+                    report = {}
+                with self.db.tx() as c:
+                    c.execute("UPDATE replays SET report=? WHERE id=?", (json.dumps(report, ensure_ascii=False), r["id"]))
+                    if report:
+                        before = c.execute("SELECT result_source FROM matches WHERE id=?", (r["match_id"],)).fetchone()[0]
+                        self._settle_reports(c, r["match_id"])
+                        after = c.execute("SELECT result_source FROM matches WHERE id=?", (r["match_id"],)).fetchone()[0]
+                        done += before is None and after == "report"
+        return done
+
     def backfill_player_stats(self) -> int:
         """지표 열이 생기기 전에 올라온 리플레이를 다시 읽어 채운다 (시작할 때 한 번)."""
         rows = self.db.q(
@@ -509,8 +568,12 @@ class Store:
         lo = (rec.time - dt.timedelta(minutes=self.window)).strftime("%Y-%m-%d %H:%M:%S")
         hi = (rec.time + dt.timedelta(minutes=self.window)).strftime("%Y-%m-%d %H:%M:%S")
         want = {n.lower() for n in names}
-        for m in c.execute("SELECT * FROM matches WHERE game=? AND server_ref IS NULL AND played_at BETWEEN ? AND ?"
-                           " ORDER BY played_at", (game_key, lo, hi)).fetchall():
+        rows = c.execute("SELECT * FROM matches WHERE game=? AND server_ref IS NULL AND played_at BETWEEN ? AND ?"
+                         " ORDER BY played_at", (game_key, lo, hi)).fetchall()
+        # 같은 사람들이 바로 이어서 한 경기가 여럿이면 끝난 시각이 서버 기록에 가장 가까운 것
+        rows.sort(key=lambda m: abs((dt.datetime.strptime(m["played_at"], "%Y-%m-%d %H:%M:%S") - rec.time).total_seconds()
+                                    + (m["duration"] or 0)))
+        for m in rows:
             have = {r[0].lower() for r in c.execute("SELECT name FROM match_players WHERE match_id=?", (m["id"],))}
             if have == want:
                 return m
@@ -526,7 +589,7 @@ class Store:
                 if acc:
                     t = tally.setdefault(acc, {"win": 0, "lose": 0, "draw": 0})
                     t[wl] += 1
-        site = {r["name"]: {"win": r["w"], "lose": r["l"], "draw": r["d"]} for r in self.leaderboard(game_key)}
+        site = {r["name"]: {"win": r["w"], "lose": r["l"], "draw": r["d"]} for r in self.leaderboard(game_key, ("server",))}
         return sorted(n for n in set(tally) | set(site) if tally.get(n) != site.get(n))
 
     sync_rakmu_results = import_rakmu_records   # 예전 이름
@@ -617,14 +680,14 @@ class Store:
         return self.db.one("SELECT COUNT(*) n FROM matches WHERE game=? AND date(played_at)=date('now','localtime')",
                            (game,))["n"]
 
-    def leaderboard(self, game: str) -> list:
-        """게임 안 랭킹과 같은 규칙: 로비 서버 결과가 있는 경기만, 계정 이름 그대로(대소문자 구분),
+    def leaderboard(self, game: str, sources=("server", "report")) -> list:
+        """게임 안 랭킹과 같은 규칙: 로비 서버 결과나 런처의 승패 보고가 있는 경기만, 계정 이름 그대로(대소문자 구분),
         점수 = 1000 + 승×10 − 패×10. 리플레이로 추정한 승패는 넣지 않는다."""
         rows = self.db.q(
             "SELECT p.name, SUM(p.result='win') w, SUM(p.result='lose') l, SUM(p.result='draw') d, COUNT(*) games,"
             " MAX(m.played_at) last FROM match_players p JOIN matches m ON m.id=p.match_id"
-            " WHERE m.game=? AND m.result_source='server' AND p.result IN ('win','lose','draw') AND p.name!=''"
-            " GROUP BY p.name", (game,))
+            " WHERE m.game=? AND m.result_source IN (" + ",".join("?" * len(sources)) + ") AND p.result IN ('win','lose','draw') AND p.name!=''"
+            " GROUP BY p.name", (game, *sources))
         out = []
         for r in rows:
             d = dict(r)

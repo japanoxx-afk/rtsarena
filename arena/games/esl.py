@@ -16,6 +16,10 @@
   메타: FormatVersion 1, Recorded(기록 시작, 게임 PC 의 현지 시각), Map, DurationSeconds,
         Players[{Slot, Name, Nation "조선"|"일본"|"명", Human}]
 
+승패 보고: 런처 0.5.19+ 는 HQNET 대전이면 기록 정보(섹션 4)에 게임이 로비 서버에 보고하는 것과 같은 결과를 적는다.
+  server=chungmugong|rtsarena, me=<내 슬롯>, result=win|lose|void, teams=<슬롯 0~7 의 동맹 번호, 빈 자리·관전자 -1>
+충무공넷(원래 HQNET 서버) 경기는 NAS 서버 전적이 없으므로 이 보고로 승패를 정한다 (reported_results, Store._settle_reports).
+
 맵 이름: 런처 0.5.12 까지는 메타 Map 에 "네트워크 WxH" 처럼 모드와 크기만 적었다. 사용자 지도(cusmap\*.map)로 한 경기는
 시작 세이브에 게임의 전투 설정(0x632C9C)이 들어 있고, 그 안의 word 1(지도 파일 사용) 바로 뒤가 CP949 파일 이름
 ("(2인,100X100)[ESL] 태극(太極).map")이다 → 그 이름을 쓴다 (save_map_name). 런처 0.5.13+ 는 메타 Map 에 직접 적는다.
@@ -34,7 +38,7 @@ TITLE = "임진록2+ ESL"
 EXT = ".eslreplay"
 HAS_REPLAYS = True
 MAX_REPLAY_BYTES = 32 * 1024 * 1024
-RULE_NOTE = "임진록2+ ESL 인터넷 대전 승·패 보고 기준 (무효·관전·상대 없는 경기 제외)"
+RULE_NOTE = "임진록2+ ESL 인터넷 대전 승·패 보고 기준, 충무공넷 경기 포함 (무효·관전·상대 없는 경기 제외)"
 RELEASES_URL = "https://github.com/japanoxx-afk/esl/releases/latest"
 
 RACES = ("조선", "일본", "명")
@@ -66,6 +70,10 @@ class ReplayInfo:
     duration: float
     players: list = field(default_factory=list)
     net: bool | None = None
+    server: str = ""                # 대전 서버 (런처 0.5.19+): chungmugong | rtsarena
+    me: int | None = None           # 올린 사람의 슬롯
+    result: str = ""                # win | lose | void
+    teams: list = field(default_factory=list)
 
     @property
     def map_name(self) -> str:
@@ -179,11 +187,20 @@ def parse_replay(data: bytes, filename: str = "") -> ReplayInfo:
         start = start.astimezone(dt.timezone(dt.timedelta(hours=9))).replace(tzinfo=None)
     if not 0 <= duration <= 48 * 3600:
         duration = 0.0
-    net = None
+    net, extra = None, {}
     for line in sections.get(TAG_INFO, b"").decode("ascii", "replace").splitlines():
         k, _, v = line.partition("=")
         if k.strip() == "net":
             net = v.strip() == "1"
+        else:
+            extra[k.strip()] = v.strip()
+    me, result, teams = None, "", []
+    if extra.get("result") in ("win", "lose", "void"):
+        try:
+            me, teams = int(extra["me"]), [int(t) for t in extra["teams"].split(",")]
+            result = extra["result"] if 0 <= me < 8 and len(teams) == 8 else ""
+        except (KeyError, ValueError):
+            result = ""
     players, seen = [], set()
     for p in meta.get("Players") or []:
         if not isinstance(p, dict) or p.get("Human") is not True:
@@ -200,9 +217,29 @@ def parse_replay(data: bytes, filename: str = "") -> ReplayInfo:
     if not game_map or game_map.startswith(GENERIC_MAP_PREFIXES):
         game_map = save_map_name(sections[TAG_START]) or game_map
     return ReplayInfo(start=start, end=start + dt.timedelta(seconds=int(duration)),
-                      map_path=game_map, duration=duration, players=players, net=net)
+                      map_path=game_map, duration=duration, players=players, net=net,
+                      server=extra.get("server", "")[:32], me=me, result=result, teams=teams)
 
 
 def is_multiplayer(info: ReplayInfo) -> bool:
     """네트워크 경기이고 사람이 둘 이상 (혼자하기·시나리오·컴퓨터전은 저장하지 않는다)."""
     return info.net is not False and len(info.players) >= 2
+
+
+def reported_results(info: ReplayInfo) -> dict:
+    """리플레이에 적힌 승패 → {"own": {이름: 결과}, "rest": {이름: 결과}} (보고가 없거나 무효·관전이면 {}).
+
+    own = 올린 사람 자신의 결과, rest = 거기서 따라 나오는 다른 사람의 결과:
+    이겼으면 같은 편은 승, 나머지는 패. 졌을 때는 1:1 일 때만 상대가 승 (여럿이면 누가 이겼는지 이 기록으로는 모른다).
+    """
+    mine = next((p for p in info.players if p.index == info.me), None)
+    if mine is None or info.result not in ("win", "lose"):
+        return {}
+    others = [p for p in info.players if p is not mine]
+    duel = len(others) == 1 and sum(t >= 0 for t in info.teams) == 2
+    rest = {}
+    if duel:
+        rest = {others[0].name: "lose" if info.result == "win" else "win"}
+    elif info.result == "win":
+        rest = {p.name: "win" if info.teams[p.index] == info.teams[info.me] else "lose" for p in others}
+    return {"own": {mine.name: info.result}, "rest": rest}

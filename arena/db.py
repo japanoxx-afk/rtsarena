@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS matches (
     played_at     TEXT NOT NULL,                 -- 'YYYY-MM-DD HH:MM:SS' (한국 시간)
     duration      REAL NOT NULL DEFAULT 0,
     gametype      TEXT NOT NULL DEFAULT 'normal',-- normal | rank
-    result_source TEXT,                          -- server | replay | NULL(모름)
+    result_source TEXT,                          -- server | report(플레이어 런처 보고) | replay(추정) | NULL(모름)
     server_ref    TEXT,                          -- 로비 서버 matches.json 기록 키 (time|players)
     downloads     INTEGER NOT NULL DEFAULT 0,
     created_at    TEXT NOT NULL DEFAULT (datetime('now','localtime'))
@@ -59,7 +59,9 @@ PLAYER_STAT_COLUMNS = ("peak_army", "units_made", "buildings_made")
 ADDED_COLUMNS = {
     "match_players": [(c, "INTEGER") for c in PLAYER_STAT_COLUMNS],
     # 리플레이 머리의 시드·녹화 시작 시각 — 다시보기 녹화(같은 시드, 늦은 시각) 판별용
-    "replays": [("seed", "INTEGER"), ("rec_date", "TEXT")],
+    "replays": [("seed", "INTEGER"), ("rec_date", "TEXT"),
+                # 리플레이에 적힌 승패 보고 (임진록2+ ESL): {"own": {이름: 결과}, "rest": {이름: 결과}}
+                ("report", "TEXT")],
     # 로비 서버 기록의 방 제목 (삼국지천명2 호환 서버가 내보냄)
     "matches": [("room", "TEXT")],
 }

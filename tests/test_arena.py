@@ -925,14 +925,14 @@ class MmythTests(unittest.TestCase):
 
 
 def make_eslreplay(players, recorded="2026-12-12T21:00:10", seconds=20 * 60, game_map="네트워크 128x128", net=1, salt=0, end=True,
-                   save=b""):
+                   save=b"", report=""):
     """ESL 런처 native/esl_replay.c writeReplay 형식의 작은 .eslreplay. players = [(이름, 진영, 사람?)]."""
     import struct
     meta = {"FormatVersion": 1, "LauncherVersion": "0.5.8", "GameExeSha256": "ab" * 32, "Recorded": recorded,
             "Map": game_map, "DurationSeconds": seconds, "Ticks": seconds * 1000 // 60,
             "Players": [{"Slot": i, "Name": n, "Nation": nation, "Human": human} for i, (n, nation, human) in enumerate(players)]}
     head = json.dumps(meta, ensure_ascii=False).encode("utf-8")
-    info = f"engine=2\nhashv=6\nstartTick=0\nlastTick=100\nnet={net}\ntickMs=60\nend=menu\n".encode()
+    info = f"engine=2\nhashv=6\nstartTick=0\nlastTick=100\nnet={net}\ntickMs=60\nend=menu\n{report}".encode()
     body = b"".join(struct.pack("<II", tag, len(d)) + d for tag, d in ((1, b"save" + bytes([salt]) + save), (2, b""), (3, b""), (4, info)))
     return b"ESLRPL01" + struct.pack("<I", len(head)) + head + body + (struct.pack("<I", 0xFFFFFFFF) if end else b"")
 
@@ -1082,6 +1082,98 @@ class EslTests(unittest.TestCase):
         r = st.ingest("esl", make_eslreplay(two), "x.eslreplay")
         self.assertEqual(r.status, "created", r.message)                        # 서버 기록 없음 → 결과 미확인
         self.assertEqual([p["result"] for p in st.match("esl", r.match_hash)["players"]], [None, None])
+
+
+class EslReportTests(unittest.TestCase):
+    """충무공넷 경기: NAS 서버 전적이 없으므로 리플레이에 적힌 승패 보고(런처 0.5.19+)로 정한다 (2026-12-14 요청)."""
+    TWO = [("이순신", "조선", True), ("가토", "일본", True)]
+
+    def store(self, raw=None):
+        tmp = tempfile.mkdtemp()
+        db = Database(Path(tmp) / "a.sqlite3")
+        self.addCleanup(db.conn.close)
+        return Store(db, Path(tmp) / "replays", None, 15, {"esl": FakeSource(raw or [])})
+
+    def up(self, st, me, result, players=None, at="2026-12-14T21:00:10", teams=None, server="chungmugong", **kw):
+        players = players or self.TWO
+        teams = teams or list(range(len(players)))
+        text = f"server={server}\nme={me}\nresult={result}\nteams={','.join(map(str, teams + [-1] * (8 - len(teams))))}\n"
+        r = st.ingest("esl", make_eslreplay(players, recorded=at, salt=me, report=text, game_map="독도", **kw), "x.eslreplay")
+        self.assertTrue(r.ok, r.message)
+        return r
+
+    def results(self, st, r):
+        m = st.match("esl", r.match_hash)
+        return m["result_source"], {p["name"]: p["result"] for p in m["players"]}
+
+    def test_one_upload_is_enough_in_a_duel(self):
+        from arena import web
+        from arena.games import get
+        want = ("report", {"이순신": "win", "가토": "lose"})
+        for me, res in ((0, "win"), (1, "lose")):
+            st = self.store()
+            r = self.up(st, me, res)
+            self.assertEqual(self.results(st, r), want)
+            self.assertEqual(st.match("esl", r.match_hash)["map_name"], "독도")
+        self.assertEqual({r["name"]: (r["w"], r["l"]) for r in st.leaderboard("esl")}, {"이순신": (1, 0), "가토": (0, 1)})
+        self.assertIn("플레이어 런처가 보고한 결과", web.page_matches(Config(), st, get("esl"), {}))
+
+    def test_both_upload_and_contradictions(self):
+        st = self.store()
+        a = self.up(st, 0, "win")
+        b = self.up(st, 1, "lose", at="2026-12-14T21:00:14")
+        self.assertEqual((a.match_hash, b.status), (b.match_hash, "merged"))
+        self.assertEqual(self.results(st, a), ("report", {"이순신": "win", "가토": "lose"}))
+        self.assertEqual(len(st.leaderboard("esl")), 2)
+        self.assertEqual(st.leaderboard("esl")[0]["games"], 1)
+        st = self.store()                                                       # 둘 다 졌다고 함 → 결과 미확인
+        self.up(st, 0, "lose")
+        self.assertEqual(self.results(st, self.up(st, 1, "lose")), (None, {"이순신": None, "가토": None}))
+        self.assertEqual(st.leaderboard("esl"), [])
+        st = self.store()                                                       # 진 쪽 연결이 끊김(무효) + 이긴 쪽 보고
+        self.up(st, 1, "void")
+        self.assertEqual(self.results(st, self.up(st, 0, "win"))[0], "report")
+        st = self.store()
+        self.assertEqual(self.results(st, self.up(st, 0, "void"))[0], None)
+
+    def test_rematch_is_another_match(self):
+        st = self.store()
+        a = self.up(st, 0, "win", seconds=300)
+        b = self.up(st, 0, "lose", at="2026-12-14T21:07:00", seconds=300)
+        self.assertNotEqual(a.match_hash, b.match_hash)
+        self.assertEqual({r["name"]: (r["w"], r["l"]) for r in st.leaderboard("esl")}, {"이순신": (1, 1), "가토": (1, 1)})
+
+    def test_teams(self):
+        four = self.TWO + [("권율", "조선", True), ("고니시", "일본", True)]
+        st = self.store()
+        r = self.up(st, 1, "lose", four, teams=[0, 1, 0, 1])                     # 여럿이면 진 사람 것만으로는 모른다
+        self.assertEqual(self.results(st, r)[0], None)
+        r = self.up(st, 0, "win", four, teams=[0, 1, 0, 1])
+        self.assertEqual(self.results(st, r), ("report", {"이순신": "win", "권율": "win", "가토": "lose", "고니시": "lose"}))
+
+    def test_nas_server_result_wins(self):
+        raw = [{"id": "r1", "time": "2026-12-14 21:20:30", "started": "x", "room": "", "map": "", "game": "syw2plus_esl",
+                "players": ["이순신", "가토"],
+                "results": {"이순신": {"code": 2, "at": "x", "score": 1}, "가토": {"code": 1, "at": "x", "score": 1}}}]
+        st = self.store(raw)
+        r = self.up(st, 0, "win", server="rtsarena")
+        self.assertEqual(self.results(st, r), ("server", {"이순신": "lose", "가토": "win"}))
+        st = self.store(raw)                                                    # 충무공넷 경기는 NAS 기록에 붙지 않는다
+        self.assertEqual(self.results(st, self.up(st, 0, "win"))[0], "report")
+
+    def test_replays_uploaded_before_the_update(self):
+        st = self.store()
+        r = self.up(st, 0, "win")
+        st.db.run("UPDATE replays SET report=NULL")
+        st.db.run("UPDATE matches SET result_source=NULL")
+        st.db.run("UPDATE match_players SET result=NULL")
+        self.assertEqual((st.backfill_reports(), st.backfill_reports()), (1, 0))
+        self.assertEqual(self.results(st, r), ("report", {"이순신": "win", "가토": "lose"}))
+
+    def test_bad_report_is_ignored(self):
+        from arena.games import esl
+        for text in ("me=9\nresult=win\nteams=0,1\n", "result=win\n", "me=a\nresult=win\nteams=0,1,-1,-1,-1,-1,-1,-1\n"):
+            self.assertEqual(esl.reported_results(esl.parse_replay(make_eslreplay(self.TWO, report=text))), {})
 
 
 # 실제 경기(2026-12-12 23:36, 런처 0.5.10) 시작 세이브의 전투 설정 일부: … c8 00 00 00 | word 1(지도 파일 사용) | 파일 이름 | 0 …

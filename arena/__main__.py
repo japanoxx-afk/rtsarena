@@ -50,6 +50,9 @@ def main():
         n = store.backfill_maps()
         if n:
             logging.getLogger("arena").info("예전 리플레이에서 맵 이름 %d개를 채움", n)
+        n = store.backfill_reports()
+        if n:
+            logging.getLogger("arena").info("리플레이의 승패 보고로 경기 %d개의 결과를 채움", n)
     except Exception:  # noqa: BLE001 - 맵 이름은 없어도 사이트는 돈다
         logging.getLogger("arena").exception("맵 이름 채우기 실패")
     if any(store.source(k) for k in store.sources):

@@ -169,7 +169,8 @@ def match_card(game_key: str, m: dict) -> str:
         vs = f'<div class="mvlist">{items}</div>'
     tag = '<span class="rktag rktag-rank">랭크게임</span>' if m["gametype"] == "rank" else \
         '<span class="rktag rktag-normal">일반게임</span>'
-    src = {"server": "로비 서버 결과 (랭킹 반영)", "replay": "리플레이로 추정 (랭킹 미반영)"}.get(
+    src = {"server": "로비 서버 결과 (랭킹 반영)", "report": "플레이어 런처가 보고한 결과 (랭킹 반영)",
+           "replay": "리플레이로 추정 (랭킹 미반영)"}.get(
         m.get("result_source"), "결과 미확인 (랭킹 미반영)")
     mod = gmod(game_key)
     if m["replays"]:
