@@ -11,7 +11,7 @@ RTS 게임 전적·리플레이 사이트. **라크무(RhakMu)** 와 **삼국지
 | 경로 | 내용 |
 |---|---|
 | `arena/` | 웹 서버 (Python 3.12 표준 라이브러리만, SQLite) — `python -m arena` |
-| `arena/games/` | 게임별 해석기. `rakmu.py` = 라크무 `.rkr` 리플레이 해석, `samchun.py` = 삼국지천명2 (호환 서버 전적만) |
+| `arena/games/` | 게임별 해석기. `rakmu.py` = 라크무 `.rkr` 리플레이 해석, `samchun.py` = 삼국지천명2 (호환 서버 전적만), `kuf.py` = 킹덤언더파이어 `.kufreplay`, 64비트 공식 `.kufrpl` (업로드만) |
 | `launcher/rakmu/arena_upload.py` | 라크무 런처에 넣을 자동 업로드 모듈 |
 | `deploy/compose.yaml` | NAS Portainer 스택 |
 | `arena/online.py` | 실시간 접속자: 통합런처 하트비트 `POST /api/presence`, 게임 서버 접속자 모음 `GET /api/online` — [deploy/ONLINE.md](deploy/ONLINE.md) |

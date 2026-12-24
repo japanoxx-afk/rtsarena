@@ -1030,3 +1030,118 @@ class EslMapNameTests(unittest.TestCase):
         self.assertEqual(st.backfill_maps(), 1)
         self.assertEqual(st.match("esl", r.match_hash)["map_name"], "(2인,100X100)[ESL] 태극(太極)")
         self.assertEqual(st.backfill_maps(), 0)
+
+
+def make_kufreplay(players, network=1, map_name="PamirMountains.kfm", ticks=40000, interval=30, boot=True,
+                   recorded="2026-12-24T12:20:00+00:00", salt=0, corrupt=False):
+    """KUF 리플레이 런처 src/engine.py package_capture 형식의 작은 .kufreplay. players = [(이름, 조종, 진영)]."""
+    import hashlib
+    import io
+    import struct
+    import zipfile
+    rec = lambda kind, d: struct.pack("<2I", kind, len(d)) + d
+    initial = bytearray(664)
+    struct.pack_into("<I", initial, 16, network)
+    initial[276:276 + len(map_name.encode("cp949"))] = map_name.encode("cp949")
+    names = [n for n, _, _ in players] + [""] * (8 - len(players))
+    values = [1, 0, 1, len(players), 0, 7, salt, interval]
+    for i in range(11):
+        _, controller, race = players[i] if i < len(players) else ("", 2, 1000)     # 참가 자리 밖의 값은 보지 않는다
+        values += [controller, race, 1, 1]
+    state = struct.pack("<4I", 1, 0, 0, 100)
+    raw = b"KUFTRC01" + rec(1, bytes(initial)) + rec(9, struct.pack("<I", 1) + b"".join(
+        n.encode("cp949").ljust(64, b"\0") for n in names)) + rec(2, state)
+    if boot:
+        raw += rec(8, struct.pack("<52I16s", *values, bytes(16)))
+    raw += rec(4, state) + rec(5, state)
+    files = {"initial.bin": bytes(initial), "commands.bin": raw, "rng.bin": b"r", "checksums.bin": b"c", "map.bin": b"m"}
+    meta = {"format_version": 1, "complete": True, "recorded_at": recorded, "map_id": map_name, "ticks": ticks,
+            "tick_interval_ms": interval, "network_mode": network,
+            "hashes": {k: hashlib.sha256(v).hexdigest() for k, v in files.items()}}
+    if corrupt:
+        files["map.bin"] = b"x"
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr("manifest.json", json.dumps(meta))
+        for k, v in files.items():
+            z.writestr(k, v)
+    return out.getvalue()
+
+
+def make_kufrpl(players, network=1, last=None, start=1798107389, ticks=40000, version=2):
+    """64비트 게임 공식 리플레이(형식 2)의 작은 파일. players = [(이름, 조종, 진영)], last = 참가 자리 수."""
+    import struct
+    rec = lambda kind, d: struct.pack("<2I", kind, len(d)) + bytes(d)
+    body = bytearray(1694)
+    struct.pack_into("<QI2H", body, 16, start, network, 1, last or len(players) + 1)
+    struct.pack_into("<I", body, 812, 30)
+    body[544:544 + 19] = b"(2)Deep Forest.kfm\0"
+    for i in range(11):
+        name, controller, race = players[i] if i < len(players) else (f"Player{i + 1}", 3, 1000)
+        struct.pack_into("<2IHi", body, 839 + i * 14, controller, race, 1, -1)
+        if i < 8:
+            body[1122 + i * 64:1186 + i * 64] = name.encode("cp949").ljust(64, b"\0")
+    game_map = b"KUF Map File v0.67"
+    return (b"KUFRPL01" + struct.pack("<I", version) + bytes(81) + rec(1, body) + rec(2, game_map) + rec(3, bytes(16))
+            + rec(6, struct.pack("<6I", ticks, 0, 0, 0, 1, 1)))
+
+
+class KufTests(unittest.TestCase):
+    """드롭박스 킹덤언더파이어: 게임 서버 없이 KUF 리플레이 런처 .kufreplay 업로드만."""
+    TWO = [("James", 1, 1000), ("유닌", 3, 2000)]
+
+    def store(self):
+        tmp = tempfile.mkdtemp()
+        db = Database(Path(tmp) / "a.sqlite3")
+        self.addCleanup(db.conn.close)
+        return Store(db, Path(tmp) / "replays", None, 15, {})
+
+    def test_upload_creates_match_and_both_sides_merge(self):
+        from arena import web
+        from arena.games import get, kuf
+        st = self.store()
+        self.assertIs(get("kuf").module, kuf)
+        r = st.ingest("kuf", make_kufreplay(self.TWO + [("관전자", 3, 3000)]), "a.kufreplay", "James")
+        self.assertEqual((r.ok, r.status), (True, "created"), r.message)
+        r2 = st.ingest("kuf", make_kufreplay(self.TWO, recorded="2026-12-24T12:20:04+00:00", salt=1), "b.kufreplay", "유닌")
+        self.assertEqual((r2.status, r2.match_hash), ("merged", r.match_hash))
+        m = st.match("kuf", r.match_hash)
+        self.assertEqual({p["name"]: (p["race"], p["result"]) for p in m["players"]}, {"James": (0, None), "유닌": (1, None)})
+        self.assertEqual((m["map_name"], m["duration"], m["played_at"]), ("PamirMountains", 1200, "2026-12-24 21:00:00"))
+        html = web.page_matches(Config(), st, get("kuf"), {})
+        self.assertIn("PamirMountains", html)
+        self.assertIn("데빌", html)
+        self.assertIn(kuf.RELEASES_URL, web.page_download(Config(), get("kuf")))
+
+    def test_official_64bit_replay(self):
+        from arena.games import kuf
+        st = self.store()
+        r = st.ingest("kuf", make_kufrpl(self.TWO), "a.kufrpl", "James")
+        self.assertEqual((r.ok, r.status), (True, "created"), r.message)
+        r2 = st.ingest("kuf", make_kufrpl(self.TWO, start=1798107392), "b.kufrpl", "유닌")
+        self.assertEqual((r2.status, r2.match_hash), ("merged", r.match_hash))
+        m = st.match("kuf", r.match_hash)
+        self.assertEqual((m["map_name"], m["duration"], m["played_at"]), ("(2)Deep Forest", 1200, "2026-12-24 19:16:29"))
+        seen = kuf.parse_replay(make_kufrpl([("관전자", 3, 3000), ("genji", 3, 1000), ("James", 3, 2000)]))
+        self.assertEqual([(p.name, p.race) for p in seen.players], [("genji", 0), ("James", 1)])
+        self.assertEqual(kuf.replay_ext(make_kufrpl(self.TWO)), ".kufrpl")
+        good = make_kufrpl(self.TWO)
+        for word, data in {"컴퓨터": make_kufrpl(self.TWO + [("Player3", 2, 1000)]), "싱글": make_kufrpl(self.TWO, network=0), "참가자": make_kufrpl(self.TWO + [("Player3", 3, 1000)]),
+                           "지원하지": make_kufrpl(self.TWO, version=3), "손상": good[:-1], "잘렸": good + b"x" * 9}.items():
+            r = st.ingest("kuf", data, "x.kufrpl")
+            self.assertEqual(r.status, "rejected", word)
+            self.assertIn(word, r.message)
+
+    def test_computer_single_and_broken_are_rejected(self):
+        st = self.store()
+        cases = {"컴퓨터": make_kufreplay(self.TWO + [("", 2, 1000)]),
+                 "싱글": make_kufreplay(self.TWO, network=0),
+                 "참가자 정보": make_kufreplay(self.TWO, boot=False),
+                 "이름": make_kufreplay([("James", 1, 1000), ("Player2", 3, 2000)]),
+                 "체크섬": make_kufreplay(self.TWO, corrupt=True),
+                 "읽을 수 없": b"PK\x03\x04junk"}
+        for word, data in cases.items():
+            r = st.ingest("kuf", data, "x.kufreplay")
+            self.assertEqual(r.status, "rejected", word)
+            self.assertIn(word, r.message)
+        self.assertEqual(st.match_rows("kuf")[0], 0)
