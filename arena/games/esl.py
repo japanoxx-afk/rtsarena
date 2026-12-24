@@ -27,6 +27,7 @@ import json
 import re
 import struct
 from dataclasses import dataclass, field
+from pathlib import Path
 
 KEY = "esl"
 TITLE = "임진록2+ ESL"
@@ -84,16 +85,37 @@ def map_display(path: str) -> str:
     return (path or "").strip() or UNKNOWN_MAP
 
 
+# 맵 미리보기: tools/render_esl_map_previews.py 가 게임 폴더 cusmap\*.map 에서 그린 그림과 목록.
+_CATALOG_FILE = Path(__file__).with_name("esl_maps.json")
+_catalog = None
+
+
 def map_catalog() -> list[dict]:
-    return []
+    """[{name, file, image, width, height, players, size}] — name = 지도 파일 이름(확장자 뺌), 경기 기록의 맵 이름과 같다."""
+    global _catalog
+    if _catalog is None:
+        try:
+            _catalog = json.loads(_CATALOG_FILE.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            _catalog = []
+    return _catalog
 
 
-def map_info(name: str):
+def map_info(name: str) -> dict | None:
+    for m in map_catalog():
+        if m["name"] == name:
+            return m
+    low = (name or "").strip().lower()
+    for m in map_catalog():
+        if m["name"].lower() == low:
+            return m
     return None
 
 
 def map_image(name: str) -> str:
-    return ""
+    """미리보기 그림 주소 (없으면 빈 문자열)."""
+    m = map_info(name)
+    return f"/static/maps/esl/{m['image']}" if m else ""
 
 
 # 예전 런처가 메타 Map 에 적던 '모드 + 크기' 이름. 이런 경기는 시작 세이브의 지도 파일 이름으로 바꾼다 (Store.backfill_maps).
