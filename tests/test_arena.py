@@ -608,7 +608,7 @@ WANGGUN_RAW = [
 WANGGUN_SERVER_RANKING = [("궁예", 1010, 1, 0, 0), ("왕건", 1000, 1, 1, 0), ("견훤", 990, 0, 1, 0)]
 
 
-def make_wgr(names, finished_at, duration, mapname, salt=b""):
+def make_wgr(names, finished_at, duration, mapname, salt=b"", computers=0):
     """태조왕건 런처 replay_store 형식의 작은 .wgr (참가자 표만 채운 initial.sav)."""
     import hashlib
     import io
@@ -621,7 +621,7 @@ def make_wgr(names, finished_at, duration, mapname, salt=b""):
         sav[row + 4], sav[row + 5] = i % 3, 0x20
         raw = n.encode("cp949")
         sav[row + 7:row + 7 + len(raw)] = raw
-    for i in range(len(names), len(names) + 2):                       # 컴퓨터 2
+    for i in range(len(names), len(names) + computers):               # 컴퓨터 자리
         sav[W.PLAYER_OFFSET + i * W.PLAYER_SIZE + 5] = 0x10
     payload = {"000001.initial.sav": bytes(sav), "000001.events.bin": b"ev" + salt}
     meta = {"format": 1, "complete": True, "kind": "commands", "id": "a6cbfef0-2882-4dbf-b81c-c8782072d9f8",
@@ -689,8 +689,44 @@ class WanggunTests(unittest.TestCase):
         self.assertEqual(len(m["replays"]), 2)
         self.assertEqual({p["name"]: p["result"] for p in m["players"]}, {"왕건": "win", "견훤": "lose"})
         self.assertEqual(st.match_rows("wanggun")[0], 2)                      # 새 경기를 만들지 않음
-        solo = make_wgr(["왕건"], "2026-11-27T12:00:00+00:00", 300, "x.wgm")
+        solo = make_wgr(["왕건"], "2026-11-27T12:00:00+00:00", 300, "x.wgm", computers=2)
         self.assertEqual(st.ingest("wanggun", solo, "s.wgr").status, "rejected")   # 혼자(나 + 컴퓨터)
+        db.conn.close()
+
+    def test_match_with_a_computer_is_not_recorded(self):
+        """사람 둘 + 컴퓨터 (2026-12-24 요청): 리플레이를 받지 않고, 게임 서버 기록으로 만든 그 경기도 전적에서 빼며,
+        서버 기록을 다시 가져와도 돌아오지 않는다."""
+        from arena.store import COMPUTER_MSG
+        db = Database(Path(self.tmp) / "a.sqlite3")
+        st = Store(db, Path(self.tmp) / "replays", None, 15, {"wanggun": FakeSource(WANGGUN_RAW)})
+        st.import_server_records("wanggun")
+        before = st.match_rows("wanggun")[0]
+        self.assertTrue(any(r["w"] or r["l"] for r in st.leaderboard("wanggun")))
+        a = make_wgr(["왕건", "견훤"], "2026-11-27T11:29:50+00:00", 1790, "Maps\\Multi\\고려벌판.wgm", computers=1)
+        r = st.ingest("wanggun", a, "2026-11-27_20-29-50.wgr", "왕건")
+        self.assertEqual((r.ok, r.status, r.message), (False, "rejected", COMPUTER_MSG))
+        self.assertEqual(st.match_rows("wanggun")[0], before - 1)
+        st.import_server_records("wanggun")
+        self.assertEqual(st.match_rows("wanggun")[0], before - 1)
+        self.assertEqual(st.ingest("wanggun", a, "again.wgr").status, "rejected")
+        db.conn.close()
+
+    def test_old_matches_with_a_computer_are_removed_at_start(self):
+        """규칙이 생기기 전에 올라온 리플레이: 시작할 때 다시 읽어 컴퓨터가 낀 경기를 뺀다 (파일도)."""
+        from arena.games import wanggun as W
+        db = Database(Path(self.tmp) / "a.sqlite3")
+        st = Store(db, Path(self.tmp) / "replays", None, 15, {"wanggun": FakeSource(WANGGUN_RAW)})
+        clean = make_wgr(["왕건", "견훤"], "2026-11-27T11:29:50+00:00", 1790, "x.wgm")
+        other = make_wgr(["궁예", "견훤"], "2026-11-28T11:29:50+00:00", 600, "x.wgm", computers=2)
+        with mock.patch.object(W, "count_computers", return_value=0):       # 예전 서버가 받았던 것처럼
+            self.assertEqual(st.ingest("wanggun", clean, "a.wgr").status, "created")
+            self.assertEqual(st.ingest("wanggun", other, "b.wgr").status, "created")
+        files = list((Path(self.tmp) / "replays").rglob("*.wgr"))
+        self.assertEqual(len(files), 2)
+        self.assertEqual(st.remove_computer_matches(), 1)
+        self.assertEqual(st.remove_computer_matches(), 0)
+        self.assertEqual(st.match_rows("wanggun")[0], 1)
+        self.assertEqual(len(list((Path(self.tmp) / "replays").rglob("*.wgr"))), 1)
         db.conn.close()
 
     @unittest.skipUnless(Path("/mnt/user-data/uploads/wanggun/Replays/2026-10-18_14-22-01.wgr").is_file(), "실제 .wgr 없음")
@@ -969,7 +1005,11 @@ class EslTests(unittest.TestCase):
         from arena.games import get
         st = self.store()
         st.import_server_records("esl")
-        players = [("이순신", "조선", True), ("가토", "일본", True), ("컴퓨터", "명", False)]
+        players = [("이순신", "조선", True), ("가토", "일본", True)]
+        with_computer = make_eslreplay(players + [("컴퓨터", "명", False)], recorded="2026-12-13T21:00:10", salt=7)
+        from arena.games import esl as E_
+        self.assertEqual(E_.parse_replay(with_computer).computers, 1)
+        self.assertEqual(st.ingest("esl", with_computer, "c.eslreplay").status, "rejected")   # 사람 둘 + 컴퓨터
         a = make_eslreplay(players)
         b = make_eslreplay(players, recorded="2026-12-12T21:00:12", salt=1)
         r1 = st.ingest("esl", a, "20261212-210010.eslreplay", "이순신")

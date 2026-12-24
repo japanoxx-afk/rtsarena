@@ -65,6 +65,7 @@ class ReplayInfo:
     duration: float
     players: list = field(default_factory=list)
     net: bool | None = None
+    computers: int = 0            # 컴퓨터 참가자 수 (Players 의 Human=false)
 
     @property
     def map_name(self) -> str:
@@ -162,8 +163,10 @@ def parse_replay(data: bytes, filename: str = "") -> ReplayInfo:
         k, _, v = line.partition("=")
         if k.strip() == "net":
             net = v.strip() == "1"
-    players, seen = [], set()
+    players, seen, computers = [], set(), 0
     for p in meta.get("Players") or []:
+        if isinstance(p, dict) and p.get("Human") is False:
+            computers += 1
         if not isinstance(p, dict) or p.get("Human") is not True:
             continue
         slot, name = p.get("Slot"), str(p.get("Name") or "").strip()[:40]
@@ -178,7 +181,7 @@ def parse_replay(data: bytes, filename: str = "") -> ReplayInfo:
     if not game_map or game_map.startswith(GENERIC_MAP_PREFIXES):
         game_map = save_map_name(sections[TAG_START]) or game_map
     return ReplayInfo(start=start, end=start + dt.timedelta(seconds=int(duration)),
-                      map_path=game_map, duration=duration, players=players, net=net)
+                      map_path=game_map, duration=duration, players=players, net=net, computers=computers)
 
 
 def is_multiplayer(info: ReplayInfo) -> bool:

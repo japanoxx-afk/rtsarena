@@ -35,6 +35,12 @@ def main():
     except Exception:  # noqa: BLE001
         logging.getLogger("arena").exception("다시보기 녹화 정리 실패")
     try:
+        n = store.remove_computer_matches()
+        if n:
+            logging.getLogger("arena").info("컴퓨터가 낀 경기 %d개를 전적에서 뺌", n)
+    except Exception:  # noqa: BLE001 - 정리는 못 해도 사이트는 돈다
+        logging.getLogger("arena").exception("컴퓨터가 낀 경기 정리 실패")
+    try:
         n = store.backfill_player_stats()
         if n:
             logging.getLogger("arena").info("예전 리플레이 %d개에서 플레이어 지표를 채움", n)

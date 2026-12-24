@@ -93,6 +93,7 @@ class ReplayInfo:
     multiplayer: bool
     completion: str
     players: list = field(default_factory=list)
+    computers: int = 0            # 컴퓨터 참가자 수 (자리 상태 0x10)
 
     @property
     def map_name(self) -> str:
@@ -120,6 +121,16 @@ def decode_players(table: bytes) -> list[PlayerInfo]:
     return out
 
 
+def count_computers(table: bytes) -> int:
+    """참가자 표에서 컴퓨터 자리 수 (상태 0x10, 사람·관전 아님)."""
+    n = 0
+    for slot in range(8):
+        state = table[slot * PLAYER_SIZE + 5] if len(table) >= (slot + 1) * PLAYER_SIZE else 0
+        if state & 0x10 and not state & 0xA0:
+            n += 1
+    return n
+
+
 def parse_replay(data: bytes, filename: str = "") -> ReplayInfo:
     if len(data) > MAX_REPLAY_BYTES:
         raise ReplayError("리플레이 파일이 너무 큽니다")
@@ -143,7 +154,9 @@ def parse_replay(data: bytes, filename: str = "") -> ReplayInfo:
             if f.read(2) != struct.pack("<H", 0x65):
                 raise ReplayError("지원하지 않는 초기 저장 형식입니다")
             f.seek(PLAYER_OFFSET)
-            players = decode_players(f.read(9 * PLAYER_SIZE))
+            table = f.read(9 * PLAYER_SIZE)
+            players = decode_players(table)
+            computers = count_computers(table)
         end = dt.datetime.fromisoformat(str(meta["finished_at"]))
     except ReplayError:
         raise
@@ -157,7 +170,7 @@ def parse_replay(data: bytes, filename: str = "") -> ReplayInfo:
         duration = 0.0
     return ReplayInfo(start=end - dt.timedelta(seconds=int(duration)), end=end,
                       map_path=str(meta.get("map") or ""), duration=duration,
-                      multiplayer=len(players) >= 2, completion="completed", players=players)
+                      multiplayer=len(players) >= 2, completion="completed", players=players, computers=computers)
 
 
 def is_multiplayer(info: ReplayInfo) -> bool:
