@@ -12,11 +12,12 @@
     8 = 멀티 초기화 224바이트: uint32 버전·시나리오·RTS·참가 자리 수·내 자리·시드·난수 횟수·틱 간격(ms), 자리 11칸 × uint32 4개
         (조종 0 빈자리 · 1 이 PC 의 사람 · 2 컴퓨터 · 3 다른 PC 의 사람, 진영 1000 휴먼 · 2000 데빌 · 3000 관전 · 4000 랜덤, …)
 
-64비트 게임(2026-12 업데이트)의 공식 리플레이 .kufrpl (parse_official) — 게임 1.5 의 실제 파일로 확인한 형식 2:
+64비트 게임(2026-12 업데이트)의 공식 리플레이 .kufrpl (parse_official) — 게임 1.5 의 실제 싱글·멀티(관전) 파일로 확인한 형식 2:
   헤더 93바이트 (b"KUFRPL01", uint32 형식 2, …, 게임 빌드·버전), 레코드 반복 [uint32 종류, uint32 길이, 데이터]
-    1 = 시작 1694바이트: +16 시작 시각(uint64 유닉스 초), +544 지도 이름(256), +839 자리 11칸 × 14바이트(조종·진영 uint32,
-        준비 uint16, int32), +1122 이름(CP949 64바이트 × 8). 지도 인원 밖의 자리에는 기본값(컴퓨터)이 남는다.
-    2 = 지도 파일(+0x2c 지도 인원), 3·4·5 = 명령 배치, 6 = 끝 24바이트(+0 마지막 틱)
+    1 = 시작 1694바이트: +16 시작 시각(uint64 유닉스 초), +24 멀티 여부(uint32), +30 참가 자리 수(uint16, 빈자리 하나 포함),
+        +544 지도 이름(256), +812 틱 간격(ms), +839 자리 11칸 × 14바이트(조종·진영 uint32,
+        준비 uint16, int32), +1122 이름(CP949 64바이트 × 8). 멀티의 빈자리는 조종 3 + 이름 PlayerN, 관전자는 진영 3000.
+    2 = 지도 파일, 3·4·5 = 명령 배치, 6 = 끝 24바이트(+0 마지막 틱)
 
 컴퓨터가 한 자리라도 있으면 받지 않는다 (런처도 만들지도 올리지도 않는다 — 여기서 한 번 더 막는다).
 """
@@ -49,7 +50,6 @@ FILES = {"manifest.json", "initial.bin", "commands.bin", "rng.bin", "checksums.b
 MAGIC = b"KUFTRC01"
 OFFICIAL_MAGIC, OFFICIAL_EXT = b"KUFRPL01", ".kufrpl"
 OFFICIAL_HEADER, OFFICIAL_START = 93, 1694
-OFFICIAL_TICK_MS = 30           # 파일에 확인된 틱 간격 값이 없어 어림값
 INITIAL, NAMES, BOOTSTRAP = 1, 9, 8
 SIZES = {INITIAL: 664, NAMES: 516, BOOTSTRAP: 224}
 HUMANS, COMPUTER = (1, 3), 2
@@ -183,26 +183,30 @@ def parse_official(data: bytes) -> ReplayInfo:
             records.setdefault(kind, data[pos:pos + n])
         pos += n
     start, game_map, end = records.get(1, b""), records.get(2, b""), records.get(6, b"")
-    if len(start) != OFFICIAL_START or not game_map.startswith(b"KUF Map File") or len(game_map) < 0x30 or len(end) != 24:
+    if len(start) != OFFICIAL_START or not game_map.startswith(b"KUF Map File") or len(end) != 24:
         raise ReplayError("리플레이 파일이 잘렸거나 손상되었습니다")
-    slots = struct.unpack_from("<I", game_map, 0x2C)[0]
-    if not 1 <= slots <= 8:
-        raise ReplayError("지도 인원을 확인할 수 없습니다")
+    network, _, last = struct.unpack_from("<I2H", start, 24)
+    interval = struct.unpack_from("<I", start, 812)[0]
+    if network == 0:
+        raise ReplayError("싱글플레이 경기는 저장하지 않습니다")
+    if network != 1 or not 1 <= last <= 9 or not 1 <= interval <= 1000:
+        raise ReplayError("지원하지 않는 공식 리플레이 형식입니다")
     players, seen = [], set()
-    for i in range(slots):
+    for i in range(8):
         controller, race = struct.unpack_from("<2I", start, 839 + i * 14)
-        if race == OBSERVER or controller == 0:
-            continue
-        if controller == COMPUTER:
-            raise ReplayError("컴퓨터가 있는 경기는 저장하지 않습니다")
         name = _name(start[1122 + i * 64:1122 + (i + 1) * 64])
-        if controller not in HUMANS or not name or name == f"Player{i + 1}" or name.lower() in seen:
+        named = bool(name) and name != f"Player{i + 1}"
+        if controller == COMPUTER and race != OBSERVER:
+            raise ReplayError("컴퓨터가 있는 경기는 저장하지 않습니다")
+        if race == OBSERVER or controller == 0 or (controller == 3 and not named and i >= last - 1):
+            continue
+        if controller not in HUMANS or not named or name.lower() in seen:
             raise ReplayError("참가자 이름을 모두 확인할 수 없어 저장하지 않습니다")
         seen.add(name.lower())
         players.append(PlayerInfo(i, name, {1000: 0, 2000: 1}.get(race)))
     if len(players) < 2:
         raise ReplayError("상대 플레이어 이름을 확인할 수 없어 저장하지 않습니다")
-    duration = struct.unpack_from("<I", end)[0] * OFFICIAL_TICK_MS / 1000
+    duration = struct.unpack_from("<I", end)[0] * interval / 1000
     if duration > 48 * 3600:
         duration = 0.0
     try:

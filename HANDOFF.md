@@ -33,7 +33,7 @@
 | **태조왕건 (드롭박스)** | 2026-11-28 구현·테스트. 더미서버 2.0(wanggun 저장소)의 `data/matches.json` 을 1분마다 가져옴. 리더보드 = 게임 안 순위 (실제 서버로 만든 기록으로 대조). 리플레이 없음. **NAS: wanggun 스택 배포(wanggun deploy/NAS_DEPLOY.md) + rtsarena 코드·compose 업데이트 필요** |
 | **실시간 접속자** (2026-11-29) | 통합런처 하트비트 `POST /api/presence`(업로드 토큰, 메모리만) + 게임 서버 `<KEY>_ONLINE_URL` 15초마다 → `GET /api/online`. 라크무는 server 0.9025(/online) 필요. 테스트 tests/test_online.py. **NAS 반영 필요** — deploy/ONLINE.md |
 | **통합런처 에러리포트** (2026-11-29) | `POST /api/reports`(업로드 토큰) → data/reports/, 관리 화면 `/admin/reports`(ARENA_ADMIN_TOKEN, Basic 인증). 테스트 tests/test_reports.py. **NAS 반영 필요** — deploy/REPORTS.md |
-| **킹덤언더파이어 (드롭박스)** | 2026-12-24 구현·테스트 (arena 0.9.1, `arena/games/kuf.py`). 게임 서버가 없어 `POST /api/kuf/replays` 로 온 `.kufreplay`(32비트)·`.kufrpl`(64비트 공식, 싱글 실제 파일로 형식 확인 · 멀티 실제 파일은 미확인) 로만 경기를 만든다. 컴퓨터가 한 자리라도 있거나 싱글이면 422. 승패는 리플레이에 없어 미확인(리더보드 비어 있음). 런처 = `japanoxx-afk/kufreplay` 0.3.0+, 토큰은 라크무와 같은 ARENA_UPLOAD_TOKEN. **NAS 반영 필요** (app/arena 덮어쓰기 + 재시작, compose 변경 없음) |
+| **킹덤언더파이어 (드롭박스)** | 2026-12-24 구현·테스트 (arena 0.9.2, `arena/games/kuf.py`). 게임 서버가 없어 `POST /api/kuf/replays` 로 온 `.kufreplay`(32비트)·`.kufrpl`(64비트 공식, 싱글·멀티 관전 실제 파일로 형식 확인 · 컴퓨터가 낀 멀티 파일은 미확인) 로만 경기를 만든다. 컴퓨터가 한 자리라도 있거나 싱글이면 422. 승패는 리플레이에 없어 미확인(리더보드 비어 있음). 런처 = `japanoxx-afk/kufreplay` 0.3.0+, 토큰은 라크무와 같은 ARENA_UPLOAD_TOKEN. **NAS 반영 필요** (app/arena 덮어쓰기 + 재시작, compose 변경 없음) |
 | 참고 사이트 방문 | HTTPS 는 연결 거부, `curl http://jw2-arena.com/matches` 는 됨 (구조 참고용) |
 
 ## 3. 구조
