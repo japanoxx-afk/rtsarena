@@ -23,7 +23,8 @@ ENTER_GAP = 300.0
 
 # 통합런처 게임 ID · 사이트 게임 키 → 이름
 GAME_NAMES = {"rhakmu": "라크무", "rakmu": "라크무", "wanggeon": "태조왕건", "wanggun": "태조왕건",
-              "cheonmyeong2": "삼국지천명2", "samchun": "삼국지천명2", "iop": "임팩트 오브 파워", "mmyth": "천년의신화", "esl": "임진록2+ ESL"}
+              "cheonmyeong2": "삼국지천명2", "samchun": "삼국지천명2", "iop": "임팩트 오브 파워", "mmyth": "천년의신화", "esl": "임진록2+ ESL",
+              "kuf": "킹덤언더파이어"}
 _CTRL = re.compile(r"[\x00-\x1f\x7f​-‏ - ﻿]+")
 
 

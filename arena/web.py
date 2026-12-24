@@ -19,7 +19,7 @@ from . import chat as chatmod
 from . import games, online
 from .config import Config
 from .db import Database
-from .games import esl, rakmu, wanggun
+from .games import esl, kuf, rakmu, wanggun
 from .launcher_info import LauncherInfo
 from .rakmu_server import RakmuServerSource
 from . import mirror as mirror_mod
@@ -549,6 +549,14 @@ def page_download(cfg, game, launcher: dict | None = None) -> str:
 <ul class="dlnote">
 <li><code>ESLLauncher.exe</code> 를 게임 폴더에 두고 실행합니다. 이미 설치했다면 런처를 켜기만 해도 자동으로 업데이트됩니다.</li>
 <li>HQNET 인터넷 대전의 승패는 게임이 끝나면 1~2분 안에 이 사이트 전적에 올라오고, 리플레이는 런처가 자동으로 올립니다.</li>
+</ul></div>"""
+    if game.key == "kuf":
+        sections += f"""<div class="dlbox"><h2 class="dlh">최신 런처</h2>
+<a class="dlbtn" href="{kuf.RELEASES_URL}" target="_blank" rel="noopener">⬇ 킹덤언더파이어 리플레이 런처 (GitHub 릴리스)</a>
+<ul class="dlnote">
+<li><code>KUFReplayLauncher.exe</code> 를 받아 실행하고, 런처의 <b>게임 실행</b> 으로 Steam 판 게임을 켭니다.</li>
+<li>사람끼리 한 멀티플레이는 경기가 끝나면 런처가 리플레이를 자동으로 올립니다. 컴퓨터가 있는 경기는 올리지 않습니다.</li>
+<li>리플레이에 승패가 없어 리더보드 점수에는 들어가지 않습니다.</li>
 </ul></div>"""
     url = cfg.install_url(game.key)
     if url and urllib.parse.urlsplit(url).scheme in ("http", "https"):
