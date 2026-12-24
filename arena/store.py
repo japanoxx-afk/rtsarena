@@ -44,6 +44,9 @@ def _iso_to_local(s: str) -> dt.datetime | None:
         return None
 
 
+COMPUTER_MSG = "컴퓨터가 낀 경기는 전적에 기록하지 않습니다"
+
+
 class Store:
     def __init__(self, db: Database, replay_dir: Path, rakmu_source: RakmuServerSource | None = None,
                  window_minutes: int = 15, sources: dict | None = None):
@@ -81,6 +84,9 @@ class Store:
         played = _iso_to_local(info.date)
         if played is None:
             return UploadResult(False, "rejected", "리플레이 날짜를 읽을 수 없습니다")
+        if info.computers:
+            self._drop_computer_match(game_key, info, played, played)
+            return UploadResult(False, "rejected", COMPUTER_MSG)
         orig = self._original_of_playback(game_key, info, played)
         if orig:
             return UploadResult(True, "duplicate",
@@ -177,6 +183,9 @@ class Store:
             return UploadResult(False, "rejected", str(e))
         if not mod.is_multiplayer(info):
             return UploadResult(False, "rejected", "상대 플레이어가 없는 경기(싱글·나 + 컴퓨터)는 저장하지 않습니다")
+        if getattr(info, "computers", 0):
+            self._drop_computer_match(game_key, info, info.start, info.end)
+            return UploadResult(False, "rejected", COMPUTER_MSG)
         names = [p.name for p in info.players]
         src = self.source(game_key)
         # 게임 서버 기록의 time = 첫 결과 보고 시각 = 경기 끝 → 리플레이의 끝 시각으로 찾는다
@@ -231,6 +240,76 @@ class Store:
                       (mid, sha, fname, rel.as_posix(), len(data), info.duration, (uploader or "")[:32] or None, played))
         msg = "새 경기로 저장했습니다" if status == "created" else "같은 경기에 리플레이를 추가했습니다"
         return UploadResult(True, status, msg, mhash)
+
+    # ------------------------------------------------------------------ 컴퓨터가 낀 경기
+    def _drop_computer_match(self, game_key: str, info, start: dt.datetime, end: dt.datetime) -> int:
+        """컴퓨터가 낀 경기의 리플레이가 왔다: 이미 전적에 있는 그 경기(게임 서버 기록으로 만든 것·예전에 올라온 것)를 지우고,
+        게임 서버 기록은 다시 가져오지 않게 적어 둔다. 지운 경기 수를 돌려준다.
+        (사람 둘 + 컴퓨터 경기도 게임 서버는 사람끼리의 승패로 보고한다 — 컴퓨터가 있었는지는 리플레이만 안다.)"""
+        names = [p.name for p in info.players if p.name]
+        src = self.source(game_key)
+        rec = None
+        if src and names:
+            rec = src.find(end, names, getattr(info, "human_slots", 0) or len(names), self.window)
+        removed = 0
+        with self.db.tx() as c:
+            found = []
+            if rec:
+                self._exclude(c, game_key, rec.ref)
+                m = c.execute("SELECT * FROM matches WHERE game=? AND server_ref=?", (game_key, rec.ref)).fetchone()
+                if m:
+                    found.append(m)
+            if not found and len(names) >= 2:
+                m = self._find_same_players(c, game_key, names, start, end)
+                if m:
+                    found.append(m)
+            for m in found:
+                self._remove_match(c, m)
+                removed += 1
+        if removed:
+            log.info("컴퓨터가 낀 경기 삭제: %s %s %s", game_key, start, ", ".join(names))
+        return removed
+
+    @staticmethod
+    def _exclude(c, game_key: str, ref: str, reason: str = "computer"):
+        c.execute("INSERT OR IGNORE INTO excluded_matches(game, server_ref, reason) VALUES(?,?,?)", (game_key, ref, reason))
+
+    def _remove_match(self, c, m):
+        """경기와 그 리플레이(파일 포함)를 지운다. 게임 서버 기록에서 온 경기면 다시 가져오지 않게 적는다."""
+        if m["server_ref"]:
+            self._exclude(c, m["game"], m["server_ref"])
+        for r in c.execute("SELECT stored_path FROM replays WHERE match_id=?", (m["id"],)).fetchall():
+            try:
+                (self.replay_dir / r["stored_path"]).unlink()
+            except OSError:
+                pass
+        c.execute("DELETE FROM replays WHERE match_id=?", (m["id"],))
+        c.execute("DELETE FROM match_players WHERE match_id=?", (m["id"],))
+        c.execute("DELETE FROM matches WHERE id=?", (m["id"],))
+
+    def remove_computer_matches(self) -> int:
+        """이 규칙이 생기기 전에 올라온 리플레이를 다시 읽어, 컴퓨터가 낀 경기를 전적에서 뺀다 (시작할 때). 뺀 경기 수."""
+        rows = self.db.q("SELECT r.match_id, r.stored_path, r.filename, m.game FROM replays r JOIN matches m ON m.id=r.match_id")
+        bad = set()
+        for r in rows:
+            g = games.get(r["game"])
+            if not g or not g.ready or r["match_id"] in bad:
+                continue
+            try:
+                data = (self.replay_dir / r["stored_path"]).read_bytes()
+                info = rakmu.parse_replay(data) if r["game"] == "rakmu" else g.module.parse_replay(data, r["filename"])
+            except Exception:  # noqa: BLE001 - 못 읽는 옛 파일은 그대로 둔다
+                continue
+            if getattr(info, "computers", 0):
+                bad.add(r["match_id"])
+        with self.db.tx() as c:
+            for mid in bad:
+                m = c.execute("SELECT * FROM matches WHERE id=?", (mid,)).fetchone()
+                if m:
+                    self._remove_match(c, m)
+        if bad:
+            log.info("컴퓨터가 낀 경기 %d개를 전적에서 뺌", len(bad))
+        return len(bad)
 
     def _find_same_players(self, c, game_key, names, when, end=None):
         """시간 창 안에서 참가자 이름이 같은 경기 (가장 가까운 것). 맵·시드가 없는 게임용.
@@ -468,10 +547,13 @@ class Store:
         recs = src.records(force=True)
         if game_key == "rakmu":     # 다시보기 녹화 정리는 라크무 리플레이(.rkr 시드) 기준
             stats["playbacks_removed"] = self.cleanup_playbacks()
+        excluded = {r["server_ref"] for r in self.db.q("SELECT server_ref FROM excluded_matches WHERE game=?", (game_key,))}
         with self.db.tx() as c:
             for rec in recs:
                 names = list(dict.fromkeys(rec.players))
                 if len({n for n in names}) < 2 or rec.time is None:
+                    continue
+                if rec.ref in excluded:         # 컴퓨터가 낀 경기 (리플레이로 확인) — 전적에 넣지 않는다
                     continue
                 m = c.execute("SELECT * FROM matches WHERE game=? AND server_ref=?", (game_key, rec.ref)).fetchone()
                 if m is None:
@@ -503,7 +585,7 @@ class Store:
                         for slot, wl in want.items():
                             c.execute("UPDATE match_players SET result=? WHERE match_id=? AND slot=?", (wl, m["id"], slot))
                         stats["results"] += 1
-        stats["mismatch"] = self.ranking_mismatch(recs, game_key)
+        stats["mismatch"] = self.ranking_mismatch([r for r in recs if r.ref not in excluded], game_key)
         return stats
 
     def _find_unlinked(self, c, game_key, rec, names):

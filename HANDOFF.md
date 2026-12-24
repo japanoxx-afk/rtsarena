@@ -33,6 +33,7 @@
 | **태조왕건 (드롭박스)** | 2026-11-28 구현·테스트. 더미서버 2.0(wanggun 저장소)의 `data/matches.json` 을 1분마다 가져옴. 리더보드 = 게임 안 순위 (실제 서버로 만든 기록으로 대조). 리플레이 없음. **NAS: wanggun 스택 배포(wanggun deploy/NAS_DEPLOY.md) + rtsarena 코드·compose 업데이트 필요** |
 | **실시간 접속자** (2026-11-29) | 통합런처 하트비트 `POST /api/presence`(업로드 토큰, 메모리만) + 게임 서버 `<KEY>_ONLINE_URL` 15초마다 → `GET /api/online`. 라크무는 server 0.9025(/online) 필요. 테스트 tests/test_online.py. **NAS 반영 필요** — deploy/ONLINE.md |
 | **통합런처 에러리포트** (2026-11-29) | `POST /api/reports`(업로드 토큰) → data/reports/, 관리 화면 `/admin/reports`(ARENA_ADMIN_TOKEN, Basic 인증). 테스트 tests/test_reports.py. **NAS 반영 필요** — deploy/REPORTS.md |
+| **컴퓨터가 낀 경기는 기록하지 않음** (0.8.6, 2026-12-24 사용자 지시) | 리플레이에 컴퓨터 참가자가 있으면(라크무 slots 0x10 · 태조왕건 자리 상태 0x10 · 임팩트 오브 파워 자리 종류 1 · 천년의신화 플레이어 표 +2 == 1 + 유닛 있음 · 조선의반격 Players Human=false) 업로드를 거절하고(`COMPUTER_MSG`), 게임 서버 기록으로 이미 만든 그 경기도 지운 뒤 `excluded_matches`(game, server_ref)에 적어 다시 가져오지 않는다 (`Store._drop_computer_match`). 예전에 올라온 것은 시작할 때 `remove_computer_matches` 가 리플레이를 다시 읽어 뺀다. 삼국지천명2 리플레이에는 컴퓨터 정보가 없어 그대로. 컴퓨터 유무는 리플레이만 알므로 런처는 계속 올리고 서버가 거른다. 게임 안 랭킹(게임 서버)은 그대로라 사이트와 달라질 수 있다. **NAS 반영 필요** |
 | 참고 사이트 방문 | HTTPS 는 연결 거부, `curl http://jw2-arena.com/matches` 는 됨 (구조 참고용) |
 
 ## 3. 구조

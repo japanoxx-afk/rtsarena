@@ -63,6 +63,7 @@ class ReplayInfo:
     map_path: str
     duration: float
     players: list = field(default_factory=list)
+    computers: int = 0            # 컴퓨터 참가자 수 (플레이어 표 +2 == 1 이고 유닛이 있는 자리)
 
     @property
     def map_name(self) -> str:
@@ -112,6 +113,26 @@ def nations(initial: bytes) -> dict:
                 out[i] = code - 1
         return out
     return {}
+
+
+def count_computers(initial: bytes) -> int:
+    """시작 세이브의 플레이어 표에서 컴퓨터 참가자 수: +2 == 1(컴퓨터)이고 진영이 있으며 유닛을 가진 자리.
+    (빈 자리에도 값이 남을 수 있어 유닛이 있는 자리만 센다.) 못 읽으면 0."""
+    lo = 0x46 + 0xB0
+    for units in range(1200):
+        state = len(initial) - STATE_SIZE - AFTER_STATE - units * UNIT_SIZE
+        if state < lo:
+            break
+        table = state + PLAYERS_AT
+        if not all(initial[table + i * PLAYER_SIZE] <= 6 and initial[table + i * PLAYER_SIZE + 1] == i
+                   and initial[table + i * PLAYER_SIZE + 2] <= 1 and initial[table + i * PLAYER_SIZE + 3] == 1 << i
+                   for i in range(8)):
+            continue
+        first = state + STATE_SIZE + AFTER_STATE
+        owners = {initial[first + u * UNIT_SIZE + 0x76] for u in range(units)}
+        return sum(1 for i in range(8) if i in owners and initial[table + i * PLAYER_SIZE + 2] == 1
+                   and 1 <= initial[table + i * PLAYER_SIZE] <= 4)
+    return 0
 
 
 def map_display(path: str) -> str:
@@ -195,11 +216,15 @@ def parse_replay(data: bytes, filename: str = "") -> ReplayInfo:
         side = nations(initial)
     except IndexError:
         side = {}
+    try:
+        computers = count_computers(initial)
+    except IndexError:
+        computers = 0
     for p in players:
         p.race = side.get(p.index)
     game_map = _cstr(initial[MAP_AT:MAP_AT + MAP_LEN]) if len(initial) > MAP_AT else ""
     return ReplayInfo(start=start, end=start + dt.timedelta(seconds=int(duration)), map_path=game_map,
-                      duration=duration, players=players)
+                      duration=duration, players=players, computers=computers)
 
 
 def is_multiplayer(info: ReplayInfo) -> bool:

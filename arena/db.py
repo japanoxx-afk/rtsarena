@@ -50,6 +50,15 @@ CREATE TABLE IF NOT EXISTS replays (
     uploaded_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
 CREATE INDEX IF NOT EXISTS ix_replays_match ON replays(match_id);
+
+-- 전적에 넣지 않기로 한 게임 서버 기록 (컴퓨터가 낀 경기 — 리플레이로 알게 됨). 서버 기록을 가져올 때 건너뛴다.
+CREATE TABLE IF NOT EXISTS excluded_matches (
+    game        TEXT NOT NULL,
+    server_ref  TEXT NOT NULL,
+    reason      TEXT,
+    created_at  TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    PRIMARY KEY (game, server_ref)
+);
 """
 
 
