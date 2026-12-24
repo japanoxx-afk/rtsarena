@@ -1068,6 +1068,24 @@ def make_kufreplay(players, network=1, map_name="PamirMountains.kfm", ticks=4000
     return out.getvalue()
 
 
+def make_kufrpl(players, slots=None, start=1798107389, ticks=40000, version=2):
+    """64비트 게임 공식 리플레이(형식 2)의 작은 파일. players = [(이름, 조종, 진영)], slots = 지도 인원."""
+    import struct
+    rec = lambda kind, d: struct.pack("<2I", kind, len(d)) + bytes(d)
+    body = bytearray(1694)
+    struct.pack_into("<Q", body, 16, start)
+    body[544:544 + 19] = b"(2)Deep Forest.kfm\0"
+    for i in range(11):
+        name, controller, race = players[i] if i < len(players) else (f"Player{i + 1}", 2, 1000)
+        struct.pack_into("<2IHi", body, 839 + i * 14, controller, race, 1, -1)
+        if i < 8:
+            body[1122 + i * 64:1186 + i * 64] = name.encode("cp949").ljust(64, b"\0")
+    game_map = bytearray(b"KUF Map File v0.67".ljust(64, b"\0"))
+    struct.pack_into("<I", game_map, 0x2C, slots or len(players))
+    return (b"KUFRPL01" + struct.pack("<I", version) + bytes(81) + rec(1, body) + rec(2, game_map) + rec(3, bytes(16))
+            + rec(6, struct.pack("<6I", ticks, 0, 0, 0, 1, 1)))
+
+
 class KufTests(unittest.TestCase):
     """드롭박스 킹덤언더파이어: 게임 서버 없이 KUF 리플레이 런처 .kufreplay 업로드만."""
     TWO = [("James", 1, 1000), ("유닌", 3, 2000)]
@@ -1094,6 +1112,23 @@ class KufTests(unittest.TestCase):
         self.assertIn("PamirMountains", html)
         self.assertIn("데빌", html)
         self.assertIn(kuf.RELEASES_URL, web.page_download(Config(), get("kuf")))
+
+    def test_official_64bit_replay(self):
+        from arena.games import kuf
+        st = self.store()
+        r = st.ingest("kuf", make_kufrpl(self.TWO), "a.kufrpl", "James")
+        self.assertEqual((r.ok, r.status), (True, "created"), r.message)
+        r2 = st.ingest("kuf", make_kufrpl(self.TWO, start=1798107392), "b.kufrpl", "유닌")
+        self.assertEqual((r2.status, r2.match_hash), ("merged", r.match_hash))
+        m = st.match("kuf", r.match_hash)
+        self.assertEqual((m["map_name"], m["duration"], m["played_at"]), ("(2)Deep Forest", 1200, "2026-12-24 19:16:29"))
+        self.assertEqual(kuf.replay_ext(make_kufrpl(self.TWO)), ".kufrpl")
+        good = make_kufrpl(self.TWO)
+        for word, data in {"컴퓨터": make_kufrpl(self.TWO, slots=3), "참가자": make_kufrpl(self.TWO + [("Player3", 3, 1000)]),
+                           "지원하지": make_kufrpl(self.TWO, version=3), "손상": good[:-1], "잘렸": good + b"x" * 9}.items():
+            r = st.ingest("kuf", data, "x.kufrpl")
+            self.assertEqual(r.status, "rejected", word)
+            self.assertIn(word, r.message)
 
     def test_computer_single_and_broken_are_rejected(self):
         st = self.store()
