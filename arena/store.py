@@ -64,7 +64,7 @@ class Store:
         game = games.get(game_key)
         if not game or not game.ready:
             return UploadResult(False, "rejected", f"지원하지 않는 게임: {game_key}")
-        if game_key in ("samchun", "wanggun", "iop", "mmyth", "esl"):
+        if game_key in ("samchun", "wanggun", "iop", "mmyth", "esl", "kuf"):
             return self._ingest_by_players(game_key, data, filename, uploader)
         if game_key != "rakmu":
             return UploadResult(False, "rejected", "아직 해석기가 없는 게임입니다")
@@ -188,9 +188,10 @@ class Store:
             results = {p.index: by_name.get(p.name.lower()) for p in info.players}
             source = "server"
         played = info.start.strftime("%Y-%m-%d %H:%M:%S")
-        fname = _safe_filename(filename or f"{info.end:%Y-%m-%d_%H-%M-%S}{mod.EXT}")
-        if not fname.lower().endswith(mod.EXT):
-            fname += mod.EXT
+        ext = mod.replay_ext(data) if hasattr(mod, "replay_ext") else mod.EXT
+        fname = _safe_filename(filename or f"{info.end:%Y-%m-%d_%H-%M-%S}{ext}")
+        if not fname.lower().endswith(ext):
+            fname += ext
         with self.db.tx() as c:
             m = None
             if rec:
@@ -221,7 +222,7 @@ class Store:
                 if set_results:
                     c.execute("UPDATE matches SET result_source='server' WHERE id=?", (mid,))
                 self._merge_players(c, mid, info.players, results, set_results)
-            rel = Path(game_key) / info.start.strftime("%Y%m") / f"{sha[:16]}{mod.EXT}"
+            rel = Path(game_key) / info.start.strftime("%Y%m") / f"{sha[:16]}{ext}"
             dest = self.replay_dir / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(data)
