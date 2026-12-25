@@ -83,7 +83,8 @@ class Config:
                     out[key] = f"http://{host}{tail}"
         return out
 
-    DEFAULT_ONLINE = {"iop": ":6308/healthz", "mmyth": ":6113/healthz", "esl": ":6119/healthz"}
+    DEFAULT_ONLINE = {"iop": ":6308/healthz", "mmyth": ":6113/healthz", "esl": ":6119/healthz",
+                      "samguk": ":7105/healthz"}
 
     def install_url(self, game_key: str) -> str:
         return self.rakmu_install_url if game_key == "rakmu" else ""

@@ -50,6 +50,7 @@ services:
       IOP_ONLINE_URL: ${IOP_ONLINE_URL:-http://host.docker.internal:6308/healthz}            # 임팩트 오브 파워 (iop 스택)
       MMYTH_ONLINE_URL: ${MMYTH_ONLINE_URL:-http://host.docker.internal:6113/healthz}        # 천년의신화 (mmyth 스택)
       ESL_ONLINE_URL: ${ESL_ONLINE_URL:-http://host.docker.internal:6119/healthz}            # 임진록2+ ESL (esl 스택)
+      SAMGUK_ONLINE_URL: ${SAMGUK_ONLINE_URL:-http://host.docker.internal:7105/healthz}      # 삼국통일 (samguk 스택) — 접속자 수만, 전적 없음
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
