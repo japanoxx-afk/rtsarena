@@ -139,7 +139,7 @@ class PageTests(unittest.TestCase):
         self.assertIn("기록된 경기 1", page)
         self.assertNotIn(ID1, page)
         self.assertIn("/admin/stats", self.get("/admin"))
-        self.assertIn("에러리포트", self.get("/admin/reports"))   # 예전 화면은 그대로
+        self.assertIn('href="/admin/stats"', self.get("/admin/reports"))   # 에러리포트 화면에서도 통계로 갈 수 있다
 
 
 if __name__ == "__main__":

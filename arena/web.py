@@ -769,9 +769,15 @@ class Handler(BaseHTTPRequestHandler):
             days = min(max(int(params.get("days", "30")), 1), 365)
         except ValueError:
             days = 30
-        rows = self.usage.days(days)
-        return self.html(page_usage(self.cfg, rows, match_days(self.store.db, rows[-1]["day"]),
-                                    online.snapshot(self.presence, self.servers), self.usage.started, days))
+        try:
+            rows = self.usage.days(days)
+            return self.html(page_usage(self.cfg, rows, match_days(self.store.db, rows[-1]["day"]),
+                                        online.snapshot(self.presence, self.servers), self.usage.started, days))
+        except Exception:  # noqa: BLE001 — 관리 화면: 빈 화면 대신 까닭을 보여 준다
+            import traceback
+            log.exception("이용 통계 화면 오류")
+            return self.html(_admin_page(self.cfg, "이용 통계", "<h1>이용 통계</h1><p>화면을 만들다 오류가 났습니다. "
+                                         "아래 글을 그대로 전해 주세요.</p><pre class=rpt>" + e(traceback.format_exc()) + "</pre>"), 500)
 
     def _admin_reports(self, rest, params):
         if not self._admin_gate():
@@ -985,7 +991,10 @@ def _admin_page(cfg, title: str, body: str) -> str:
 <style>.rep td,.rep th{{padding:6px 10px;text-align:left;vertical-align:top}} .rep tr:nth-child(even){{background:rgba(255,255,255,.03)}}
 pre.rpt{{white-space:pre-wrap;word-break:break-all;background:rgba(0,0,0,.25);padding:12px;border-radius:6px;font-size:12px;max-height:600px;overflow:auto}}
 .kv td{{padding:3px 12px 3px 0}} .kv td:first-child{{opacity:.7}}</style></head>
-<body><main style="max-width:1200px;margin:0 auto;padding:24px">{body}</main></body></html>"""
+<body><main style="max-width:1200px;margin:0 auto;padding:24px">
+<nav style="margin-bottom:14px;padding-bottom:10px;border-bottom:1px solid rgba(255,255,255,.15)">
+<a href="/admin/stats"><b>이용 통계</b></a> &nbsp;·&nbsp; <a href="/admin/reports"><b>에러리포트</b></a> &nbsp;·&nbsp; <a href="/">사이트</a></nav>
+{body}</main></body></html>"""
 
 
 def page_reports(cfg, rows: list[dict]) -> str:
@@ -1086,7 +1095,6 @@ def page_usage(cfg, rows: list, matches: dict, now: dict, started: str, days: in
     links = " · ".join(f'<a href="/admin/stats?days={d}">{d}일</a>' if d != days else f"<b>{d}일</b>" for d in (7, 30, 90, 365))
     return _admin_page(cfg, "이용 통계", f"""<style>.st td.num,.st th{{text-align:right}} .st td:first-child,.st th:first-child{{text-align:left;white-space:nowrap}}
 .st{{border-collapse:collapse;margin-bottom:8px}} .note{{opacity:.75;font-size:13px;line-height:1.7}}</style>
-<p><a href="/admin">← 관리</a> · <a href="/admin/reports">에러리포트</a></p>
 <h1>이용 통계 <small>최근 {days}일 · {links}</small></h1>
 <h2>지금</h2>
 <p>통합런처를 켜 둔 사람 <b>{live.get('online', 0):,}</b>명</p>
