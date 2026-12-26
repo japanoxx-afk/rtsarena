@@ -73,6 +73,12 @@ class Presence:
             }
         return None
 
+    def get(self, cid: str) -> dict | None:
+        """받아들인 하트비트의 내용 (걸러진 game·playing) — 이용 통계용."""
+        with self._lock:
+            v = self._seen.get(str(cid).lower())
+            return {"game": v["game"], "playing": list(v["playing"])} if v else None
+
     def has(self, cid: str, now: float | None = None) -> bool:
         """지금 접속자에 있는 설치 ID 인가 (채팅 글쓰기 조건)."""
         now = time.time() if now is None else now
@@ -126,6 +132,7 @@ class ServerStatus:
                        for k in self.sources}
         self._stop = threading.Event()
         self.on_room = None          # fn(key, rooms) — 방 수가 늘었을 때 (채팅 알림)
+        self.on_check = None         # fn(key, 지금 상태, 앞 상태) — 확인할 때마다 (이용 통계)
 
     def check(self, key: str):
         url = self.sources[key]
@@ -149,6 +156,11 @@ class ServerStatus:
         with self._lock:
             before = self._state.get(key) or {}
             self._state[key] = st
+        if self.on_check:
+            try:
+                self.on_check(key, st, before)
+            except Exception:  # noqa: BLE001
+                log.exception("이용 통계 기록 실패")
         # 방이 새로 생김: 앞뒤 확인이 모두 정상이고 방 수가 늘었을 때만 (처음 확인·서버 재시작 직후는 알리지 않음)
         if self.on_room and st["ok"] and before.get("ok") and st["rooms"] is not None \
                 and before.get("rooms") is not None and st["rooms"] > before["rooms"]:

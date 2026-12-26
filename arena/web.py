@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import datetime as dt
 import hashlib
 import hmac
 import json
@@ -16,6 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import chat as chatmod
+from . import usage as usage_mod
 from . import games, online
 from .config import Config
 from .db import Database
@@ -628,6 +630,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.redirect(f"/{games.DEFAULT}/matches")
         if parts[0] == "admin" and len(parts) >= 2 and parts[1] == "reports":
             return self._admin_reports(parts[2:], params)
+        if parts[0] == "admin" and len(parts) <= 2 and parts[1:] in ([], ["stats"]):
+            return self._admin_stats(parts[1:], params)
         if parts[0] == "download" and len(parts) == 4 and parts[1] == "arena" and parts[3] == "RTS-Arena-Setup.exe" \
                 and parts[2].startswith("v"):
             return self._mirror(parts[2][1:])
@@ -744,12 +748,34 @@ class Handler(BaseHTTPRequestHandler):
         log.warning("관리 화면 비밀번호 틀림: %s (%d번째)", ip, len(fails) + 1)
         return False
 
-    def _admin_reports(self, rest, params):
+    def _admin_gate(self) -> bool:
+        """관리 화면 공통: 비밀번호가 설정돼 있고 맞으면 True. 아니면 응답을 보내고 False."""
         if not self.cfg.admin_token:
-            return self.not_found()
+            self.not_found()
+            return False
         if not self._admin_ok():
-            return self._send(401, "로그인이 필요합니다".encode("utf-8"), "text/plain; charset=utf-8",
-                              {"WWW-Authenticate": 'Basic realm="RTS ARENA reports", charset="UTF-8"'})
+            self._send(401, "로그인이 필요합니다".encode("utf-8"), "text/plain; charset=utf-8",
+                       {"WWW-Authenticate": 'Basic realm="RTS ARENA reports", charset="UTF-8"'})
+            return False
+        return True
+
+    def _admin_stats(self, rest, params):
+        """/admin = 관리 화면 첫 장, /admin/stats = 이용 통계 (날짜별·게임별)."""
+        if not self._admin_gate():
+            return None
+        if not rest:
+            return self.html(_admin_page(self.cfg, "관리", ADMIN_HOME))
+        try:
+            days = min(max(int(params.get("days", "30")), 1), 365)
+        except ValueError:
+            days = 30
+        rows = self.usage.days(days)
+        return self.html(page_usage(self.cfg, rows, match_days(self.store.db, rows[-1]["day"]),
+                                    online.snapshot(self.presence, self.servers), self.usage.started, days))
+
+    def _admin_reports(self, rest, params):
+        if not self._admin_gate():
+            return None
         if not rest:
             return self.html(page_reports(self.cfg, self.reports.recent()))
         rid = rest[0]
@@ -856,6 +882,10 @@ class Handler(BaseHTTPRequestHandler):
         err = self.presence.beat(body, self.client_ip())
         if err:
             return self.json({"ok": False, "message": err}, 429 if "제한" in err else 422)
+        if not body.get("leave"):
+            me = self.presence.get(str(body.get("id", "")))
+            if me:
+                self.usage.beat(str(body.get("id", "")), me["game"], me["playing"], self.presence.counts()["online"])
         return self.json(online.snapshot(self.presence, self.servers, self.chat))
 
     def _post_chat(self, n: int):
@@ -976,6 +1006,108 @@ def page_reports(cfg, rows: list[dict]) -> str:
 <table class="rep"><tr><th>번호</th><th>받은 시각</th><th>게임</th><th>런처</th><th>종류</th><th>오류</th><th>사용자 설명</th><th>첨부</th><th>IP</th></tr>{trs}</table>""")
 
 
+ADMIN_HOME = """<h1>관리</h1><ul style="line-height:2">
+<li><a href="/admin/stats">이용 통계</a> — 하루 접속자, 게임별 이용, 방 생성, 경기 수</li>
+<li><a href="/admin/reports">에러리포트</a></li></ul>"""
+
+
+def match_days(db, since: str) -> dict:
+    """경기 기록(DB)을 날짜·게임별로: {(날짜, 게임 키): {"matches": n, "players": n}}. since = 'YYYY-MM-DD' 부터."""
+    out = {}
+    for r in db.q("SELECT substr(played_at,1,10) AS d, game, COUNT(*) AS n FROM matches "
+                  "WHERE played_at >= ? GROUP BY d, game", (since,)):
+        out[(r["d"], r["game"])] = {"matches": r["n"], "players": 0}
+    for r in db.q("SELECT substr(m.played_at,1,10) AS d, m.game AS game, COUNT(DISTINCT p.name COLLATE NOCASE) AS n "
+                  "FROM matches m JOIN match_players p ON p.match_id = m.id "
+                  "WHERE m.played_at >= ? GROUP BY d, m.game", (since,)):
+        out.setdefault((r["d"], r["game"]), {"matches": 0, "players": 0})["players"] = r["n"]
+    return out
+
+
+def page_usage(cfg, rows: list, matches: dict, now: dict, started: str, days: int) -> str:
+    """이용 통계. rows = usage.Usage.days() (오늘부터 거꾸로), matches = match_days(), now = online.snapshot()."""
+    def n(v, dash=True):
+        return "<td class=num>" + (f"{v:,}" if v else ("·" if dash else "0")) + "</td>"
+
+    keys = [g.key for g in games.GAMES]
+    for r in rows:                       # 사이트에 전적은 없지만 서버·런처에 보이는 게임 (삼국통일 등)
+        for k in list(r["servers"]) + list(r["play"]) + list(r["view"]):
+            if k != "*" and k not in keys:
+                keys.append(k)
+    name = lambda k: (games.get(k).title if games.get(k) else chatmod.game_name(k))  # noqa: E731
+    wd = "월화수목금토일"
+
+    def day_label(day):
+        try:
+            return f"{day} ({wd[dt.date.fromisoformat(day).weekday()]})"
+        except ValueError:
+            return day
+
+    # 지금
+    live = now.get("launcher", {})
+    srv_now = "".join(
+        f"<tr><td>{e(name(k))}</td>{n(v.get('online'), False) if v.get('ok') else '<td class=num>확인 불가</td>'}"
+        f"{n(v.get('rooms'))}{n(v.get('in_game'))}{n(live.get('playing', {}).get(_launcher_id(k)))}</tr>"
+        for k, v in sorted(now.get("servers", {}).items(), key=lambda kv: keys.index(kv[0]) if kv[0] in keys else 99))
+    # 날짜별 합계
+    total_rows = ""
+    for r in rows:
+        m = sum(v["matches"] for (d, _), v in matches.items() if d == r["day"])
+        made = sum(s["rooms_made"] for s in r["servers"].values())
+        srv_peak = sum(s["peak"] for s in r["servers"].values())
+        note = "" if r["counted"] else ' <small style="opacity:.6">집계 전</small>'
+        total_rows += (f"<tr><td>{e(day_label(r['day']))}{note}</td>{n(r['launcher'])}{n(r['peak'])}{n(r['play'].get('*'))}"
+                       f"{n(srv_peak)}{n(made)}{n(m)}</tr>")
+    # 게임별
+    blocks = ""
+    for k in keys:
+        trs, any_row = "", False
+        tot = {"made": 0, "matches": 0}
+        for r in rows:
+            s = r["servers"].get(k) or {}
+            mt = matches.get((r["day"], k)) or {}
+            cells = [r["play"].get(k), r["view"].get(k), s.get("peak"), s.get("rooms_made"), s.get("rooms_peak"),
+                     s.get("in_game_peak"), mt.get("matches"), mt.get("players")]
+            if not any(cells):
+                continue
+            any_row = True
+            tot["made"] += s.get("rooms_made") or 0
+            tot["matches"] += mt.get("matches") or 0
+            avg = f"<td class=num>{s['avg']:.1f}</td>" if s.get("n") else "<td class=num>·</td>"
+            trs += (f"<tr><td>{e(day_label(r['day']))}</td>{n(cells[0])}{n(cells[1])}{n(cells[2])}{avg}"
+                    f"{n(cells[3])}{n(cells[4])}{n(cells[5])}{n(cells[6])}{n(cells[7])}</tr>")
+        if not any_row:
+            continue
+        blocks += f"""<h2 id="g-{e(k)}">{e(name(k))} <small>방 생성 {tot['made']:,} · 기록된 경기 {tot['matches']:,} (최근 {days}일)</small></h2>
+<table class="rep st"><tr><th>날짜</th><th>런처로 실행한 사람</th><th>게임 화면을 본 사람</th><th>서버 최고 동시접속</th><th>서버 평균 접속</th>
+<th>방 생성</th><th>최고 동시 방</th><th>최고 게임 중</th><th>기록된 경기</th><th>경기한 사람</th></tr>{trs}</table>"""
+    if not blocks:
+        blocks = '<div class="empty">아직 쌓인 기록이 없습니다.</div>'
+    links = " · ".join(f'<a href="/admin/stats?days={d}">{d}일</a>' if d != days else f"<b>{d}일</b>" for d in (7, 30, 90, 365))
+    return _admin_page(cfg, "이용 통계", f"""<style>.st td.num,.st th{{text-align:right}} .st td:first-child,.st th:first-child{{text-align:left;white-space:nowrap}}
+.st{{border-collapse:collapse;margin-bottom:8px}} .note{{opacity:.75;font-size:13px;line-height:1.7}}</style>
+<p><a href="/admin">← 관리</a> · <a href="/admin/reports">에러리포트</a></p>
+<h1>이용 통계 <small>최근 {days}일 · {links}</small></h1>
+<h2>지금</h2>
+<p>통합런처를 켜 둔 사람 <b>{live.get('online', 0):,}</b>명</p>
+<table class="rep st"><tr><th>게임</th><th>서버 접속자</th><th>방</th><th>게임 중</th><th>런처로 실행 중</th></tr>{srv_now}</table>
+<h2>날짜별 합계</h2>
+<table class="rep st"><tr><th>날짜</th><th>런처 접속자 (고유)</th><th>런처 최고 동시접속</th><th>게임을 실행한 사람</th>
+<th>게임 서버 최고 접속 합</th><th>방 생성</th><th>기록된 경기</th></tr>{total_rows}</table>
+{blocks}
+<h2>숫자 읽는 법</h2>
+<p class="note">· 런처·게임 서버 숫자는 <b>{e(started)}</b>부터 쌓였습니다. 그 전 날짜는 경기 기록만 나옵니다.<br>
+· <b>런처 접속자</b> = 그날 통합런처를 켠 PC 수(설치마다 하나). 전용 런처만 쓰는 사람은 들어가지 않습니다.<br>
+· <b>런처로 실행한 사람</b> = 통합런처에서 그 게임을 띄운 PC 수. <b>게임 화면을 본 사람</b> = 런처에서 그 게임 화면을 열어 둔 PC 수.<br>
+· <b>서버 접속자</b>는 게임 서버(배틀넷)에 붙은 수로, 전용 런처 사용자도 들어갑니다. 15초마다 확인한 값의 최고·평균입니다.<br>
+· <b>방 생성</b>은 방 수가 늘어난 만큼을 더한 추정값입니다. 15초 사이에 열렸다 닫힌 방은 빠집니다.<br>
+· <b>기록된 경기</b>·<b>경기한 사람</b>은 전적에 올라온 경기 기준입니다 (컴퓨터가 낀 경기·무효 경기 제외, 삼국통일처럼 전적이 없는 게임은 비어 있음).</p>""")
+
+
+def _launcher_id(key: str) -> str:
+    return {v: k for k, v in usage_mod.LAUNCHER_KEYS.items()}.get(key, key)
+
+
 KINDS = {"desync": "게임 중 튕김·무승부", "join": "방 입장 튕김", "error": "실행 오류", "manual": "직접 보냄", "other": "기타"}
 
 
@@ -1052,6 +1184,8 @@ def make_server(cfg: Config) -> tuple[ThreadingHTTPServer, Store]:
     servers = online.ServerStatus(cfg.online_sources(), cfg.online_poll_seconds)
     chat = chatmod.Chat()
     servers.on_room = chat.room_created
+    usage = usage_mod.Usage(cfg.data_dir / "usage.json")
+    servers.on_check = usage.server
     mirror = None
     if cfg.arena_mirror:
         mirror = mirror_mod.Mirror(cfg.data_dir / "mirror", interval=cfg.arena_mirror_seconds)
@@ -1059,7 +1193,7 @@ def make_server(cfg: Config) -> tuple[ThreadingHTTPServer, Store]:
     servers.start()
     handler = type("BoundHandler", (Handler,), {"cfg": cfg, "store": store, "launcher": launcher,
                                                 "reports": reports, "presence": presence, "servers": servers,
-                                                "chat": chat, "mirror": mirror})
+                                                "chat": chat, "mirror": mirror, "usage": usage})
     httpd = ThreadingHTTPServer((cfg.host, cfg.port), handler)
     return httpd, store
 
